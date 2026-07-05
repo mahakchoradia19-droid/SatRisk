@@ -1,0 +1,186 @@
+from __future__ import annotations
+
+import html
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from app.config.settings import get_settings
+
+LEVEL_COLORS = {
+    "low": "#1e8e3e",
+    "moderate": "#f9ab00",
+    "high": "#e8710a",
+    "severe": "#d93025",
+}
+
+_DISCLAIMER = (
+    "This report is generated from satellite-derived signals and statistical models. "
+    "It is decision support, not a substitute for on-site inspection. Scores reflect "
+    "conditions observed in the analyzed imagery window."
+)
+
+
+def build_asset_report_html(analysis: dict[str, Any]) -> str:
+    """Render a single-asset underwriting report as a self-contained HTML document."""
+    asset = analysis.get("asset", {})
+    risk = analysis.get("risk", {})
+    decision = analysis.get("decision", {})
+    metrics = analysis.get("metrics", {})
+    run = analysis.get("run", {})
+    level = str(risk.get("level", "unknown"))
+
+    reasons_html = "".join(f"<li>{html.escape(str(reason))}</li>" for reason in risk.get("main_reasons", []))
+    watch_html = "".join(f"<li>{html.escape(str(item))}</li>" for item in decision.get("watch_items", []))
+    metrics_rows = "".join(
+        f"<tr><td>{html.escape(_metric_label(key))}</td><td class='num'>{_fmt(value)}</td></tr>"
+        for key, value in metrics.items()
+    )
+
+    body = f"""
+    <h1>Asset Risk Report</h1>
+    <p class="subtitle">{html.escape(str(asset.get("asset_name", "")))} &middot; {html.escape(str(asset.get("asset_id", "")))}</p>
+    <div class="scorecard">
+      <div class="score" style="border-color:{_level_color(level)}">
+        <span class="score-value">{html.escape(str(risk.get("score", "—")))}</span>
+        <span class="score-label" style="color:{_level_color(level)}">{html.escape(level.upper())}</span>
+      </div>
+      <div class="decision">
+        <p><strong>Recommended action:</strong> {html.escape(str(decision.get("recommended_action", "n/a")).replace("_", " "))}</p>
+        <p><strong>Model confidence:</strong> {_fmt(decision.get("confidence"))}</p>
+        <p><strong>Analysis mode:</strong> {html.escape(str(asset.get("analysis_mode", "demo")))}</p>
+        <p><strong>Generated:</strong> {html.escape(str(run.get("generated_at", "")))}</p>
+      </div>
+    </div>
+    <h2>Key risk drivers</h2>
+    <ul>{reasons_html or "<li>No dominant risk driver identified.</li>"}</ul>
+    <h2>Watch items</h2>
+    <ul>{watch_html or "<li>None.</li>"}</ul>
+    <h2>Satellite-derived metrics</h2>
+    <table><thead><tr><th>Metric</th><th class="num">Value</th></tr></thead><tbody>{metrics_rows}</tbody></table>
+    <h2>Explanation</h2>
+    <p>{html.escape(str(analysis.get("explanation", {}).get("summary", analysis.get("explanation", ""))))}</p>
+    """
+    return _wrap_document(f"Asset Risk Report — {asset.get('asset_name', '')}", body)
+
+
+def build_portfolio_report_html(portfolio: dict[str, Any], snapshot: dict[str, Any]) -> str:
+    """Render a portfolio-level risk report from the latest batch-analysis snapshot."""
+    summary = snapshot.get("summary", {})
+    level_counts = summary.get("risk_level_counts", {})
+    value_by_level = summary.get("value_by_risk_level", {})
+
+    distribution_rows = "".join(
+        f"<tr><td><span class='dot' style='background:{_level_color(level)}'></span>{html.escape(level.title())}</td>"
+        f"<td class='num'>{level_counts.get(level, 0)}</td>"
+        f"<td class='num'>{_fmt_money(value_by_level.get(level, 0))}</td></tr>"
+        for level in ("severe", "high", "moderate", "low")
+    )
+    top_rows = "".join(
+        f"<tr><td>{html.escape(str(item.get('asset_name', '')))}</td>"
+        f"<td>{html.escape(str(item.get('asset_id', '')))}</td>"
+        f"<td class='num'>{item.get('risk_score', '')}</td>"
+        f"<td><span class='badge' style='background:{_level_color(str(item.get('risk_level', '')))}'>"
+        f"{html.escape(str(item.get('risk_level', '')).upper())}</span></td>"
+        f"<td class='num'>{_fmt_money(item.get('value', 0))}</td></tr>"
+        for item in summary.get("top_risks", [])
+    )
+    failures = snapshot.get("failures", [])
+    failures_html = (
+        "<h2>Failed analyses</h2><ul>"
+        + "".join(
+            f"<li>{html.escape(str(f.get('asset_id', '')))}: {html.escape(str(f.get('error', '')))}</li>"
+            for f in failures
+        )
+        + "</ul>"
+        if failures
+        else ""
+    )
+
+    body = f"""
+    <h1>Portfolio Risk Report</h1>
+    <p class="subtitle">{html.escape(str(portfolio.get("name", "")))} &middot; {html.escape(str(snapshot.get("portfolio_id", "")))}
+    &middot; scanned {html.escape(str(snapshot.get("scanned_at", "")))}</p>
+    <div class="kpis">
+      <div class="kpi"><span class="kpi-value">{summary.get("asset_count", 0)}</span><span class="kpi-label">Assets analyzed</span></div>
+      <div class="kpi"><span class="kpi-value">{_fmt_money(summary.get("total_value", 0))}</span><span class="kpi-label">Total insured value</span></div>
+      <div class="kpi"><span class="kpi-value" style="color:{LEVEL_COLORS['severe']}">{_fmt_money(summary.get("value_at_risk", 0))}</span><span class="kpi-label">Value at high/severe risk</span></div>
+      <div class="kpi"><span class="kpi-value">{summary.get("value_weighted_risk_score", 0)}</span><span class="kpi-label">Value-weighted risk score</span></div>
+    </div>
+    <h2>Risk distribution</h2>
+    <table><thead><tr><th>Risk level</th><th class="num">Assets</th><th class="num">Exposed value</th></tr></thead>
+    <tbody>{distribution_rows}</tbody></table>
+    <h2>Top risk assets</h2>
+    <table><thead><tr><th>Asset</th><th>ID</th><th class="num">Score</th><th>Level</th><th class="num">Value</th></tr></thead>
+    <tbody>{top_rows or "<tr><td colspan='5'>No assets analyzed.</td></tr>"}</tbody></table>
+    {failures_html}
+    """
+    return _wrap_document(f"Portfolio Risk Report — {portfolio.get('name', '')}", body)
+
+
+def save_report_html(html_text: str, name: str) -> Path:
+    export_dir = Path(get_settings().export_dir)
+    export_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    path = export_dir / f"{name}_{stamp}.html"
+    path.write_text(html_text, encoding="utf-8")
+    return path
+
+
+def _wrap_document(title: str, body: str) -> str:
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{html.escape(title)}</title>
+<style>
+  body {{ font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #202124;
+         max-width: 860px; margin: 40px auto; padding: 0 24px; line-height: 1.55; }}
+  h1 {{ margin-bottom: 4px; }}
+  h2 {{ margin-top: 32px; border-bottom: 1px solid #e0e0e0; padding-bottom: 6px; }}
+  .subtitle {{ color: #5f6368; margin-top: 0; }}
+  .scorecard {{ display: flex; gap: 28px; align-items: center; margin: 24px 0; }}
+  .score {{ border: 4px solid; border-radius: 12px; padding: 18px 26px; text-align: center; min-width: 110px; }}
+  .score-value {{ display: block; font-size: 44px; font-weight: 700; }}
+  .score-label {{ font-weight: 700; letter-spacing: 1px; }}
+  .decision p {{ margin: 4px 0; }}
+  .kpis {{ display: flex; gap: 16px; flex-wrap: wrap; margin: 24px 0; }}
+  .kpi {{ flex: 1; min-width: 160px; background: #f8f9fa; border-radius: 10px; padding: 16px; }}
+  .kpi-value {{ display: block; font-size: 26px; font-weight: 700; }}
+  .kpi-label {{ color: #5f6368; font-size: 13px; }}
+  table {{ border-collapse: collapse; width: 100%; }}
+  th, td {{ text-align: left; padding: 8px 12px; border-bottom: 1px solid #eee; }}
+  th.num, td.num {{ text-align: right; font-variant-numeric: tabular-nums; }}
+  .badge {{ color: #fff; border-radius: 4px; padding: 2px 8px; font-size: 12px; font-weight: 700; }}
+  .dot {{ display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; }}
+  .disclaimer {{ margin-top: 48px; padding: 14px 16px; background: #f8f9fa; border-left: 4px solid #dadce0;
+                 color: #5f6368; font-size: 13px; }}
+</style>
+</head>
+<body>
+{body}
+<div class="disclaimer">{html.escape(_DISCLAIMER)}</div>
+</body>
+</html>
+"""
+
+
+def _level_color(level: str) -> str:
+    return LEVEL_COLORS.get(level, "#5f6368")
+
+
+def _metric_label(key: str) -> str:
+    return key.replace("_", " ").capitalize()
+
+
+def _fmt(value: Any) -> str:
+    if isinstance(value, float):
+        return f"{value:.4f}"
+    return html.escape(str(value)) if value is not None else "—"
+
+
+def _fmt_money(value: Any) -> str:
+    try:
+        return f"{float(value):,.0f}"
+    except (TypeError, ValueError):
+        return "—"

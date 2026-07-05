@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>GeoRisk Copilot</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <section class="top-bar">
+        <div>
+          <p class="eyebrow">Satellite risk API</p>
+          <h1>GeoRisk Copilot</h1>
+        </div>
+        <button id="run-analysis" type="button">Run Analysis</button>
+      </section>
+
+      <section class="workspace">
+        <aside class="control-panel">
+          <h2>Input</h2>
+          <label for="asset-name">Asset name</label>
+          <input id="asset-name" value="Demo Warehouse" />
+
+          <label for="water-threshold">Water threshold</label>
+          <input id="water-threshold" type="number" min="0.1" max="0.9" step="0.01" value="0.52" />
+
+          <label for="built-up-threshold">Built-up threshold</label>
+          <input id="built-up-threshold" type="number" min="0.1" max="0.9" step="0.01" value="0.50" />
+
+          <label for="vegetation-drop">Vegetation drop threshold</label>
+          <input id="vegetation-drop" type="number" min="0.05" max="0.8" step="0.01" value="0.20" />
+
+          <label for="minimum-cells">Minimum flood cells</label>
+          <input id="minimum-cells" type="number" min="1" max="50" step="1" value="6" />
+
+          <label for="minimum-change-cells">Minimum change cells</label>
+          <input id="minimum-change-cells" type="number" min="1" max="50" step="1" value="8" />
+
+          <label for="risk-sensitivity">Risk sensitivity</label>
+          <select id="risk-sensitivity">
+            <option value="balanced">balanced</option>
+            <option value="careful">careful</option>
+            <option value="aggressive">aggressive</option>
+          </select>
+
+          <p class="helper-text">
+            The demo uses a fixed Mumbai-style AOI so the result is repeatable. Live imagery is wired
+            through STAC search as the next step.
+          </p>
+
+          <h2>Operations</h2>
+          <div class="button-stack">
+            <button id="export-geojson" type="button">Export GeoJSON</button>
+            <button id="export-geopackage" type="button">Export GeoPackage</button>
+            <button id="export-qgis" type="button">Export QGIS</button>
+            <button id="plan-scenes" type="button">Plan Scenes</button>
+            <button id="check-integrations" type="button">Check Integrations</button>
+            <button id="run-live" type="button">Run Live Sentinel-2</button>
+            <button id="run-live-sar" type="button">Run Live Sentinel-1</button>
+            <button id="copernicus-stac" type="button">Copernicus STAC</button>
+            <button id="copernicus-products" type="button">Copernicus Products</button>
+          </div>
+          <p id="operation-log" class="helper-text">Ready.</p>
+        </aside>
+
+        <section class="map-panel">
+          <div class="map-header">
+            <div>
+              <h2>Risk Vector Layers</h2>
+              <p id="map-caption">Run an analysis to draw satellite-derived polygons.</p>
+            </div>
+            <span id="risk-pill" class="risk-pill">waiting</span>
+          </div>
+          <svg id="map" viewBox="0 0 100 100" role="img" aria-label="Flood vector map">
+            <rect class="map-base" x="0" y="0" width="100" height="100"></rect>
+            <path class="river" d="M 8 52 C 18 48, 25 58, 34 52 C 45 44, 54 46, 65 54 C 78 62, 87 55, 96 51"></path>
+            <path class="road" d="M 5 68 C 22 55, 42 63, 57 52 C 74 41, 86 46, 98 37"></path>
+            <g id="risk-layer"></g>
+          </svg>
+          <div class="legend" id="layer-legend"></div>
+        </section>
+
+        <section class="results-panel">
+          <h2>Result</h2>
+          <div class="score-row">
+            <div>
+              <p class="metric-label">Risk score</p>
+              <p id="risk-score" class="score">--</p>
+            </div>
+            <div>
+              <p class="metric-label">Risk level</p>
+              <p id="risk-level" class="level">waiting</p>
+            </div>
+          </div>
+
+          <div class="metric-grid">
+            <div>
+              <p class="metric-label">Current water</p>
+              <p id="metric-current-water">--</p>
+            </div>
+            <div>
+              <p class="metric-label">New flood water</p>
+              <p id="metric-new-water">--</p>
+            </div>
+            <div>
+              <p class="metric-label">Low elevation</p>
+              <p id="metric-elevation">--</p>
+            </div>
+            <div>
+              <p class="metric-label">Road exposure</p>
+              <p id="metric-road">--</p>
+            </div>
+            <div>
+              <p class="metric-label">Built-up expansion</p>
+              <p id="metric-built-expansion">--</p>
+            </div>
+            <div>
+              <p class="metric-label">Vegetation stress</p>
+              <p id="metric-vegetation">--</p>
+            </div>
+            <div>
+              <p class="metric-label">Exposure zones</p>
+              <p id="metric-exposure">--</p>
+            </div>
+            <div>
+              <p class="metric-label">Rainfall hotspot</p>
+              <p id="metric-rainfall">--</p>
+            </div>
+          </div>
+
+          <h3>Decision</h3>
+          <div class="decision-box">
+            <p><strong id="decision-action">waiting</strong></p>
+            <p>Confidence: <span id="decision-confidence">--</span></p>
+            <ul id="decision-watch" class="bullets"></ul>
+          </div>
+
+          <h3>Explanation</h3>
+          <p id="summary" class="summary">No analysis yet.</p>
+          <ul id="bullets" class="bullets"></ul>
+
+          <h3>Scene Plan</h3>
+          <ul id="scene-plan" class="bullets"></ul>
+
+          <h3>Integration Status</h3>
+          <ul id="integration-status" class="bullets"></ul>
+
+          <h3>Copernicus</h3>
+          <ul id="copernicus-results" class="bullets"></ul>
+        </section>
+      </section>
+    </main>
+    <script src="/static/app.js"></script>
+  </body>
+</html>

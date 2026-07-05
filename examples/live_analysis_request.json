@@ -1,0 +1,25 @@
+{
+  "asset_id": "warehouse-mumbai-live",
+  "asset_name": "Demo Warehouse Live Sentinel-2",
+  "aoi": {
+    "type": "Polygon",
+    "coordinates": [
+      [
+        [72.82, 19.02],
+        [72.85, 19.02],
+        [72.85, 19.05],
+        [72.82, 19.05],
+        [72.82, 19.02]
+      ]
+    ]
+  },
+  "event_date": "2024-07-15",
+  "days_before": 30,
+  "days_after": 10,
+  "limit": 5,
+  "cloud_cover_lte": 100,
+  "water_threshold": 0.2,
+  "minimum_flood_pixels": 12,
+  "max_size": 256,
+  "risk_sensitivity": "balanced"
+}

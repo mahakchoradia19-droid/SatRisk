@@ -1,0 +1,57 @@
+services:
+  postgis:
+    image: postgis/postgis:16-3.4
+    container_name: flood-risk-postgis
+    environment:
+      POSTGRES_DB: flood_risk
+      POSTGRES_USER: flood
+      POSTGRES_PASSWORD: flood
+    ports:
+      - "55432:5432"
+    volumes:
+      - postgis_data:/var/lib/postgresql/data
+      - ./app/storage/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U flood -d flood_risk"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+
+  qdrant:
+    image: qdrant/qdrant:v1.18.0
+    container_name: flood-risk-qdrant
+    ports:
+      - "6333:6333"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    healthcheck:
+      test: ["CMD", "true"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+
+  api:
+    build: .
+    container_name: flood-risk-api
+    env_file:
+      - .env.example
+    environment:
+      ENABLE_POSTGIS: "true"
+      ENABLE_QDRANT: "true"
+      STRICT_EXTERNAL_SERVICES: "false"
+      POSTGIS_DSN: postgresql://flood:flood@postgis:5432/flood_risk
+      QDRANT_URL: http://qdrant:6333
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgis:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+    volumes:
+      - ./exports:/app/exports
+      - ./downloads:/app/downloads
+
+volumes:
+  postgis_data:
+  qdrant_data:

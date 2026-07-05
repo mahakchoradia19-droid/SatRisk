@@ -1,0 +1,8 @@
+-r requirements-live.txt
+
+# Production persistence and vector search.
+psycopg[binary]>=3.2.0
+qdrant-client>=1.18,<1.19
+
+# Runtime niceties.
+orjson>=3.10.0

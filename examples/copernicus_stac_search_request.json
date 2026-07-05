@@ -1,0 +1,8 @@
+{
+  "bbox": [72.7, 18.8, 73.1, 19.3],
+  "date_range": "2024-07-01/2024-07-31",
+  "collections": ["sentinel-2-l2a"],
+  "limit": 5,
+  "cloud_cover_lte": 80
+}
+
