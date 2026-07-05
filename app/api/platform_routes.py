@@ -9,6 +9,8 @@ from app.jobs.manager import job_manager, job_to_dict
 from app.monitoring.alerts import alert_store
 from app.monitoring.scheduler import monitoring_scheduler
 from app.pipeline.analysis import run_asset_risk_analysis
+from app.pipeline.deep_analysis import run_deep_live_analysis
+from app.pipeline.live_satellite import LiveSatelliteProcessingError
 from app.portfolio.models import (
     PortfolioValidationError,
     new_portfolio,
@@ -245,6 +247,34 @@ def acknowledge_alert(alert_id: str, x_api_key: ApiKeyHeader = None) -> dict[str
     if not alert:
         raise HTTPException(status_code=404, detail="Alert not found.")
     return alert
+
+
+# ---------------------------------------------------------------- deep analysis
+
+
+@platform_router.post("/api/analyze/deep")
+def analyze_deep(payload: dict[str, Any], x_api_key: ApiKeyHeader = None) -> dict[str, Any]:
+    """Full real-imagery analysis: true-color images, cloud-masked multi-index change
+    detection with adaptive thresholds, and a historical archive timeline.
+
+    Runs synchronously (typically 20-60s). Set {"background": true} to run as a job.
+    """
+    org = _resolve_org(x_api_key, "analyze.deep")
+    if "aoi" not in payload:
+        raise HTTPException(status_code=400, detail="Send an AOI polygon.")
+    if payload.get("background"):
+        job = job_manager.submit(
+            job_type="analysis:deep",
+            payload=payload,
+            func=run_deep_live_analysis,
+            on_success=storage_service.save_analysis,
+        )
+        return job_to_dict(job, include_result=False)
+    try:
+        analysis = run_deep_live_analysis(payload)
+    except (ValueError, LiveSatelliteProcessingError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return storage_service.save_analysis(analysis)
 
 
 # ---------------------------------------------------------------- reports

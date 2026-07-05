@@ -21,6 +21,7 @@ And on top of *that*, it is now a platform, not a one-shot tool:
 - **Continuous monitoring** — enable monitoring on a portfolio and a background scheduler re-scans it, diffs risk against the previous snapshot, and raises alerts when an asset's risk level changes or its score jumps. Alerts can be pushed to a webhook (Slack, internal service).
 - **Underwriter reports** — decision-grade HTML reports (zero extra dependencies) and PDF reports (with `reportlab`) for single assets and whole portfolios.
 - **Multi-tenant API** — organizations with their own hashed API keys, plan tiers (starter / professional / enterprise), monthly call quotas, per-minute rate limits, and per-endpoint usage metering.
+- **Deep real-imagery analysis** (`POST /api/analyze/deep`) — no synthetic rasters: real Sentinel-2 pixels of the exact location. True-color before/after images with the detected flood overlay, cloud masking from the scene classification layer, per-scene adaptive Otsu water thresholds, NDVI/NDBI change detection, self-healing scene search that widens windows through cloudy periods, per-AOI cloud-quality grading, and a historical index timeline sampled from the full archive back to 2015 with trend and anomaly statistics. Reports embed the actual satellite images and the timeline chart.
 
 ## Why this is worth building
 
@@ -263,6 +264,11 @@ curl -X POST http://127.0.0.1:8000/api/reports/portfolio/<id> -H "X-API-Key: grk
 
 CSV columns: `asset_id, asset_name, latitude, longitude` (required), `buffer_km, value, category` (optional). `value` powers the value-at-risk numbers in portfolio summaries and reports.
 
+Set `"analysis_mode": "deep"` (or `"live"` / `"sar"`) when creating a portfolio to scan it against
+real Sentinel imagery instead of the demo rasters. Live batch scans skip per-asset images and
+history to keep snapshots lean and are best run with `{"background": true}` — a deep analysis
+takes tens of seconds per asset.
+
 ## Main API endpoints
 
 - `GET /health`
@@ -294,6 +300,8 @@ CSV columns: `asset_id, asset_name, latitude, longitude` (required), `buffer_km,
 - `POST /api/satellite/search`
 
 Platform endpoints (portfolio, monitoring, reports, tenants):
+
+- `POST /api/analyze/deep` (real imagery + history; add `{"background": true}` to run as a job)
 
 - `POST /api/portfolios` (create from `csv` or `geojson`)
 - `GET /api/portfolios`

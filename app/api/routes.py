@@ -420,7 +420,11 @@ def _analysis_function(analysis_type: str):
         return run_live_sentinel2_analysis
     if normalized in {"sentinel1", "sentinel-1", "sar", "live-sar", "radar"}:
         return run_live_sentinel1_analysis
+    if normalized in {"deep", "deep-live"}:
+        from app.pipeline.deep_analysis import run_deep_live_analysis
+
+        return run_deep_live_analysis
     raise HTTPException(
         status_code=400,
-        detail="analysis_type must be one of demo, sentinel2, or sentinel1.",
+        detail="analysis_type must be one of demo, sentinel2, sentinel1, or deep.",
     )

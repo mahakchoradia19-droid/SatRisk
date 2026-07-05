@@ -56,6 +56,8 @@ def build_asset_report_html(analysis: dict[str, Any]) -> str:
     <ul>{reasons_html or "<li>No dominant risk driver identified.</li>"}</ul>
     <h2>Watch items</h2>
     <ul>{watch_html or "<li>None.</li>"}</ul>
+    {_imagery_section(analysis.get("imagery", {}))}
+    {_history_section(analysis.get("history", {}))}
     <h2>Satellite-derived metrics</h2>
     <table><thead><tr><th>Metric</th><th class="num">Value</th></tr></thead><tbody>{metrics_rows}</tbody></table>
     <h2>Explanation</h2>
@@ -127,6 +129,55 @@ def save_report_html(html_text: str, name: str) -> Path:
     return path
 
 
+def _imagery_section(imagery: dict[str, Any]) -> str:
+    """Embed the real true-color satellite images when the analysis carries them."""
+    if not imagery or not imagery.get("after_image"):
+        return ""
+    panels = []
+    for key, label in (
+        ("before_image", "Before"),
+        ("after_image", "After"),
+        ("after_image_flood_overlay", "After — detected new water (red)"),
+    ):
+        data_uri = imagery.get(key)
+        if data_uri:
+            panels.append(
+                f'<figure class="sat"><img src="{data_uri}" alt="{html.escape(label)}">'
+                f"<figcaption>{html.escape(label)}</figcaption></figure>"
+            )
+    note = imagery.get("note")
+    note_html = f'<p class="subtitle">{html.escape(str(note))}</p>' if note else ""
+    return f'<h2>Satellite imagery of this location</h2>{note_html}<div class="sat-row">{"".join(panels)}</div>'
+
+
+def _history_section(history: dict[str, Any]) -> str:
+    """Embed the historical archive timeline chart and trend table when present."""
+    points = history.get("points") if isinstance(history, dict) else None
+    if not points or len(points) < 2:
+        return ""
+    from app.imagery.timeseries import render_timeseries_svg
+
+    trend_rows = "".join(
+        f"<tr><td>{html.escape(name)}</td><td class='num'>{stats.get('mean')}</td>"
+        f"<td class='num'>{stats.get('latest')}</td><td>{html.escape(str(stats.get('direction')))}</td>"
+        f"<td class='num'>{stats.get('latest_z_score')}"
+        f"{' ⚠️' if stats.get('latest_is_anomaly') else ''}</td></tr>"
+        for name, stats in (
+            ("NDWI (water)", history.get("trends", {}).get("ndwi", {})),
+            ("NDVI (vegetation)", history.get("trends", {}).get("ndvi", {})),
+            ("NDBI (built-up)", history.get("trends", {}).get("ndbi", {})),
+        )
+    )
+    return f"""
+    <h2>Historical timeline ({html.escape(str(history.get("archive_start", "")))} → {html.escape(str(history.get("archive_end", "")))})</h2>
+    <p class="subtitle">{history.get("scenes_analyzed", 0)} real archive scenes analyzed
+    out of {history.get("scenes_found", 0)} found.</p>
+    {render_timeseries_svg(history)}
+    <table><thead><tr><th>Index</th><th class="num">Historical mean</th><th class="num">Latest</th>
+    <th>Trend</th><th class="num">Latest z-score</th></tr></thead><tbody>{trend_rows}</tbody></table>
+    """
+
+
 def _wrap_document(title: str, body: str) -> str:
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -155,6 +206,10 @@ def _wrap_document(title: str, body: str) -> str:
   .dot {{ display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; }}
   .disclaimer {{ margin-top: 48px; padding: 14px 16px; background: #f8f9fa; border-left: 4px solid #dadce0;
                  color: #5f6368; font-size: 13px; }}
+  .sat-row {{ display: flex; gap: 12px; flex-wrap: wrap; }}
+  .sat {{ margin: 0; flex: 1; min-width: 220px; }}
+  .sat img {{ width: 100%; border-radius: 8px; border: 1px solid #e0e0e0; }}
+  .sat figcaption {{ color: #5f6368; font-size: 12px; margin-top: 4px; text-align: center; }}
 </style>
 </head>
 <body>

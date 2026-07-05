@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Callable
 
 from app.pipeline.analysis import run_asset_risk_analysis
@@ -23,7 +23,7 @@ def run_portfolio_analysis(
     because a 5,000-asset scan must not die on one malformed AOI.
     """
     store = store or portfolio_store
-    analysis_func = analysis_func or run_asset_risk_analysis
+    analysis_func = analysis_func or analysis_function_for_mode(portfolio.analysis_mode)
 
     asset_results: list[dict[str, Any]] = []
     failures: list[dict[str, Any]] = []
@@ -134,6 +134,24 @@ def diff_snapshots(previous: dict[str, Any] | None, current: dict[str, Any]) -> 
     return changes
 
 
+def analysis_function_for_mode(mode: str) -> AnalysisFunction:
+    """Pick the per-asset analysis pipeline from the portfolio's analysis_mode."""
+    normalized = (mode or "demo").strip().lower()
+    if normalized in {"deep", "deep-live"}:
+        from app.pipeline.deep_analysis import run_deep_live_analysis
+
+        return run_deep_live_analysis
+    if normalized in {"live", "sentinel2", "sentinel-2", "optical"}:
+        from app.pipeline.live_analysis import run_live_sentinel2_analysis
+
+        return run_live_sentinel2_analysis
+    if normalized in {"sar", "sentinel1", "sentinel-1", "live-sar"}:
+        from app.pipeline.live_analysis import run_live_sentinel1_analysis
+
+        return run_live_sentinel1_analysis
+    return run_asset_risk_analysis
+
+
 def _save_asset_analysis(analysis: dict[str, Any]) -> None:
     """Persist each asset analysis so per-asset reports and drill-down work after a scan."""
     try:
@@ -145,12 +163,19 @@ def _save_asset_analysis(analysis: dict[str, Any]) -> None:
 
 
 def _asset_request(asset: PortfolioAsset, analysis_mode: str) -> dict[str, Any]:
-    return {
+    request: dict[str, Any] = {
         "asset_id": asset.asset_id,
         "asset_name": asset.asset_name,
         "aoi": asset.aoi,
         "analysis_mode": analysis_mode,
     }
+    if analysis_mode not in {"demo", "local"}:
+        # Live batch scans anchor on the most recent imagery and skip per-asset
+        # images/history: a 1,000-asset snapshot must not carry 3,000 PNGs.
+        request.setdefault("event_date", (datetime.now(UTC).date() - timedelta(days=12)).isoformat())
+        request.setdefault("include_images", False)
+        request.setdefault("include_history", False)
+    return request
 
 
 def _asset_result(asset: PortfolioAsset, analysis: dict[str, Any]) -> dict[str, Any]:
