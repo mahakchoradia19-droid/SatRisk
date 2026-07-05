@@ -72,10 +72,13 @@ def summarize_portfolio(
 
     top_risks = sorted(asset_results, key=lambda item: (item["risk_score"], item["value"]), reverse=True)[:10]
 
+    portfolio_eal = sum(item.get("expected_annual_loss") or 0.0 for item in asset_results)
+
     return {
         "asset_count": len(asset_results),
         "failed_count": len(failures),
         "total_value": round(total_value, 2),
+        "portfolio_expected_annual_loss": round(portfolio_eal, 2),
         "value_at_risk": round(value_at_risk, 2),
         "value_at_risk_ratio": round(value_at_risk / total_value, 4) if total_value > 0 else 0.0,
         "value_weighted_risk_score": round(weighted_score, 2),
@@ -175,6 +178,8 @@ def _asset_request(asset: PortfolioAsset, analysis_mode: str) -> dict[str, Any]:
         request.setdefault("event_date", (datetime.now(UTC).date() - timedelta(days=12)).isoformat())
         request.setdefault("include_images", False)
         request.setdefault("include_history", False)
+        request.setdefault("asset_value", asset.value)
+        request.setdefault("asset_category", asset.category)
     return request
 
 
@@ -191,6 +196,10 @@ def _asset_result(asset: PortfolioAsset, analysis: dict[str, Any]) -> dict[str, 
         "main_reasons": risk.get("main_reasons", []),
         "recommended_action": decision.get("recommended_action"),
         "confidence": decision.get("confidence"),
+        "expected_annual_loss": analysis.get("financial", {}).get("expected_annual_loss"),
+        "annual_flood_probability": analysis.get("flood_frequency", {}).get(
+            "empirical_annual_flood_probability"
+        ),
         "metrics": {
             "new_water_ratio": analysis.get("metrics", {}).get("new_water_ratio"),
             "asset_exposure_ratio": analysis.get("metrics", {}).get("asset_exposure_ratio"),

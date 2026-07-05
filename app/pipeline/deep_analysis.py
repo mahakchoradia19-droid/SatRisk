@@ -5,6 +5,13 @@ from typing import Any
 
 import numpy as np
 
+from app.analytics.financial import estimate_flood_financials
+from app.analytics.flood_frequency import (
+    build_flood_frequency,
+    frequency_for_response,
+    render_occurrence_heatmap,
+)
+from app.analytics.terrain import analyze_terrain, terrain_for_response
 from app.imagery.indices import (
     SceneIndices,
     compute_scene_indices,
@@ -13,6 +20,7 @@ from app.imagery.indices import (
     otsu_threshold,
 )
 from app.imagery.timeseries import build_history_timeseries
+from app.imagery.truecolor import _resize_nearest
 from app.imagery.truecolor import overlay_mask_on_rgb, read_truecolor_rgb, rgb_to_png_data_uri
 from app.pipeline.live_satellite import LiveSatelliteProcessingError
 from app.pipeline.raster_math import clean_binary_mask, keep_components_at_least
@@ -45,6 +53,10 @@ def run_deep_live_analysis(payload: dict[str, Any]) -> dict[str, Any]:
     minimum_flood_pixels = int(payload.get("minimum_flood_pixels", 8))
     include_images = bool(payload.get("include_images", True))
     include_history = bool(payload.get("include_history", True))
+    include_terrain = bool(payload.get("include_terrain", True))
+    include_frequency = bool(payload.get("include_frequency", True))
+    asset_value = float(payload.get("asset_value", 0.0))
+    asset_category = str(payload.get("asset_category", "unspecified"))
 
     before_candidates, after_candidates = _find_scene_candidates(aoi, event_date, payload)
     before, before_item = _clearest_scene_indices(before_candidates, aoi, max_size)
@@ -66,6 +78,50 @@ def run_deep_live_analysis(payload: dict[str, Any]) -> dict[str, Any]:
         clean_binary_mask(after_water & ~before_water), minimum_flood_pixels
     )
 
+    # Terrain (real DEM) and empirical flood frequency (years of observations).
+    # Both are best-effort: their absence degrades the analysis, not the request.
+    terrain: dict[str, Any] = {}
+    if include_terrain:
+        try:
+            terrain = analyze_terrain(aoi, endpoint=payload.get("endpoint"))
+        except LiveSatelliteProcessingError as exc:
+            terrain = {"error": str(exc)}
+
+    frequency: dict[str, Any] = {}
+    if include_frequency:
+        try:
+            frequency = build_flood_frequency(
+                aoi=aoi,
+                end_date=event_date,
+                years=payload.get("history_years", None),
+                samples=int(payload.get("frequency_samples", 16)),
+                endpoint=payload.get("endpoint"),
+            )
+        except LiveSatelliteProcessingError as exc:
+            frequency = {"error": str(exc)}
+
+    # The decisive correction: subtract permanent water (sea, rivers, lakes) from the
+    # change masks. Without this, any coastal AOI reads as heavily "flooded" and tide
+    # or waterline wobble between scenes registers as new flood water.
+    permanent_mask = frequency.get("permanent_water_mask")
+    if permanent_mask is not None:
+        permanent_on_grid = _resize_nearest(permanent_mask, new_water.shape)
+        new_water = new_water & ~permanent_on_grid
+        flood_water = after_water & ~permanent_on_grid
+    else:
+        permanent_on_grid = None
+        flood_water = after_water
+
+    # Real terrain overlap: is the detected new water sitting in low pockets?
+    low_lying_mask = terrain.get("low_lying_mask")
+    if low_lying_mask is not None:
+        low_on_grid = _resize_nearest(low_lying_mask, new_water.shape)
+        low_elevation_overlap = masked_ratio(new_water & low_on_grid, valid)
+        mean_elevation_risk = float(terrain.get("low_lying_fraction", 0.0))
+    else:
+        low_elevation_overlap = 0.0
+        mean_elevation_risk = 0.0
+
     # Vegetation stress: meaningful NDVI drop where vegetation existed before.
     ndvi_drop = before.ndvi - after.ndvi
     vegetation_stress = keep_components_at_least(
@@ -79,12 +135,14 @@ def run_deep_live_analysis(payload: dict[str, Any]) -> dict[str, Any]:
     )
 
     metrics = {
-        "current_water_ratio": masked_ratio(after_water, valid),
+        "current_water_ratio": masked_ratio(flood_water, valid),
+        "total_water_ratio_incl_permanent": masked_ratio(after_water, valid),
         "new_water_ratio": masked_ratio(new_water, valid),
         "built_up_overlap": masked_ratio(new_water & (after.ndbi >= 0.0), valid),
         "built_up_expansion_ratio": masked_ratio(built_up_expansion, valid),
         "vegetation_stress_ratio": masked_ratio(vegetation_stress, valid),
-        "low_elevation_overlap": 0.0,
+        "low_elevation_overlap": round(low_elevation_overlap, 4),
+        "mean_elevation_risk_in_flood": round(mean_elevation_risk, 4),
         "road_exposure": 0.0,
         "mean_ndwi_change": round(
             masked_mean(after.ndwi, valid) - masked_mean(before.ndwi, valid), 4
@@ -95,6 +153,21 @@ def run_deep_live_analysis(payload: dict[str, Any]) -> dict[str, Any]:
         "usable_pixel_ratio": round(float(valid.sum()) / valid.size if valid.size else 0.0, 4),
     }
     risk = calculate_risk_score(metrics, payload.get("risk_sensitivity", "balanced"))
+    risk_score, risk_level_name, risk_reasons = _blend_risk_with_history(
+        risk.score, list(risk.main_reasons), frequency
+    )
+
+    financial: dict[str, Any] = {}
+    annual_probability = frequency.get("empirical_annual_flood_probability")
+    if asset_value > 0 and annual_probability is not None:
+        financial = estimate_flood_financials(
+            asset_value=asset_value,
+            annual_flood_probability=float(annual_probability),
+            risk_level=risk_level_name,
+            terrain=terrain if "error" not in terrain else None,
+            category=asset_category,
+            flood_extent=frequency.get("land_flood_prone_fraction"),
+        )
 
     layers = {}
     if after.transform is not None and after.crs is not None:
@@ -121,7 +194,7 @@ def run_deep_live_analysis(payload: dict[str, Any]) -> dict[str, Any]:
 
     imagery: dict[str, Any] = {}
     if include_images:
-        imagery = _build_imagery(before_item, after_item, aoi, new_water, image_size)
+        imagery = _build_imagery(before_item, after_item, aoi, new_water, image_size, frequency)
 
     history: dict[str, Any] = {}
     if include_history:
@@ -138,10 +211,10 @@ def run_deep_live_analysis(payload: dict[str, Any]) -> dict[str, Any]:
 
     explanation = explain_risk(
         asset_name=asset_name,
-        risk_level=risk.level,
-        risk_score=risk.score,
+        risk_level=risk_level_name,
+        risk_score=risk_score,
         metrics=metrics,
-        reasons=risk.main_reasons,
+        reasons=risk_reasons,
     )
 
     return {
@@ -163,13 +236,135 @@ def run_deep_live_analysis(payload: dict[str, Any]) -> dict[str, Any]:
             "cloud_fraction": {"before": before.cloud_fraction, "after": after.cloud_fraction},
         },
         "data_quality": _data_quality(metrics["usable_pixel_ratio"]),
-        "risk": {"score": risk.score, "level": risk.level, "main_reasons": risk.main_reasons},
+        "risk": {"score": risk_score, "level": risk_level_name, "main_reasons": risk_reasons},
         "metrics": metrics,
+        "terrain": terrain_for_response(terrain) if terrain else {},
+        "flood_frequency": frequency_for_response(frequency) if frequency else {},
+        "financial": financial,
+        "findings": _build_findings(metrics, terrain, frequency, financial, risk_level_name),
         "layers": layers,
         "imagery": imagery,
         "history": history,
         "explanation": explanation,
     }
+
+
+def _build_findings(
+    metrics: dict[str, Any],
+    terrain: dict[str, Any],
+    frequency: dict[str, Any],
+    financial: dict[str, Any],
+    risk_level: str,
+) -> list[dict[str, str]]:
+    """Turn the numbers into an evidence-backed narrative an underwriter can read."""
+    findings: list[dict[str, str]] = []
+
+    if frequency and "error" not in frequency:
+        years = frequency.get("years_observed", [])
+        flood_years = frequency.get("flood_years", [])
+        probability = frequency.get("empirical_annual_flood_probability", 0.0)
+        classification = frequency.get("pixel_classification", {})
+        findings.append(
+            {
+                "title": "Observed flood history",
+                "detail": (
+                    f"Across {frequency.get('observation_count', 0)} cloud-free satellite observations "
+                    f"spanning {len(years)} years ({years[0]}–{years[-1] if years else ''}), flooding on land "
+                    f"was observed in {len(flood_years)} year(s)"
+                    + (f" ({', '.join(flood_years)})" if flood_years else "")
+                    + f". That is an empirical annual flood probability of {probability:.0%} — measured from "
+                    "what the satellites actually saw, not modeled."
+                ),
+            }
+        )
+        permanent = classification.get("permanent_water_fraction", 0.0)
+        if permanent > 0.05:
+            findings.append(
+                {
+                    "title": "Permanent water correctly separated",
+                    "detail": (
+                        f"{permanent:.0%} of the area is permanent water (sea, river, or lake — wet in at "
+                        "least 75% of all observations). This water is excluded from flood detection, so "
+                        "tides and waterline shifts do not masquerade as flood events."
+                    ),
+                }
+            )
+        flood_prone = frequency.get("land_flood_prone_fraction", 0.0)
+        if flood_prone > 0.02:
+            findings.append(
+                {
+                    "title": "Flood-prone land identified",
+                    "detail": (
+                        f"{flood_prone:.0%} of the land in this area has been observed under water at least "
+                        "occasionally (5%+ of observations). These are the pixels that flood in wet years — "
+                        "shown in yellow-to-red on the water occurrence map."
+                    ),
+                }
+            )
+
+    if terrain and "error" not in terrain:
+        elevation = terrain.get("elevation_m", {})
+        findings.append(
+            {
+                "title": "Terrain exposure",
+                "detail": (
+                    f"The site sits between {elevation.get('min')}m and {elevation.get('max')}m elevation "
+                    f"(mean {elevation.get('mean')}m). {terrain.get('near_sea_level_fraction', 0.0):.0%} of it "
+                    f"lies within 2m of sea level and {terrain.get('low_lying_fraction', 0.0):.0%} is in low "
+                    f"pockets where runoff collects. {terrain.get('drainage_assessment', '')}"
+                ),
+            }
+        )
+
+    new_water = metrics.get("new_water_ratio", 0.0)
+    if new_water > 0.005:
+        low_overlap = metrics.get("low_elevation_overlap", 0.0)
+        detail = (
+            f"Between the before and after scenes, {new_water:.1%} of the observed area became newly "
+            "wet on non-permanent land."
+        )
+        if low_overlap > 0.001:
+            detail += f" {low_overlap:.1%} of the area is new water sitting in low-lying pockets — the signature of pooling flood water rather than sensor noise."
+        findings.append({"title": "New water detected in this event window", "detail": detail})
+    else:
+        findings.append(
+            {
+                "title": "No significant new flooding in this event window",
+                "detail": (
+                    "After excluding permanent water and cloud-masked pixels, no meaningful new water "
+                    "was detected between the before and after scenes. The risk assessment therefore "
+                    "rests on the historical flood record and terrain, not on an active event."
+                ),
+            }
+        )
+
+    if financial:
+        findings.append(
+            {
+                "title": "What this means in money",
+                "detail": (
+                    f"With an asset value of {financial.get('asset_value', 0):,.0f}, the observed flood "
+                    f"probability and terrain imply an expected annual loss of "
+                    f"{financial.get('expected_annual_loss', 0):,.0f} "
+                    f"({financial.get('loss_to_value_ratio', 0):.2%} of value per year), a probable maximum "
+                    f"loss of {financial.get('probable_maximum_loss', 0):,.0f} in a severe event, and an "
+                    f"indicative annual premium of {financial.get('premium_indication_annual', 0):,.0f}."
+                ),
+            }
+        )
+
+    usable = metrics.get("usable_pixel_ratio", 1.0)
+    if usable < 0.3:
+        findings.append(
+            {
+                "title": "Data quality caveat",
+                "detail": (
+                    f"Only {usable:.0%} of the AOI was cloud-free in both event scenes; treat the event-window "
+                    "change numbers as indicative and lean on the multi-year flood history above."
+                ),
+            }
+        )
+    return findings
 
 
 def _find_scene_candidates(
@@ -270,12 +465,13 @@ def _build_imagery(
     aoi: dict[str, Any],
     new_water: np.ndarray,
     image_size: int,
+    frequency: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     try:
         before_rgb = read_truecolor_rgb(before_item, aoi=aoi, max_size=image_size)
         after_rgb = read_truecolor_rgb(after_item, aoi=aoi, max_size=image_size)
         overlay_rgb = overlay_mask_on_rgb(after_rgb, new_water)
-        return {
+        imagery = {
             "before_image": rgb_to_png_data_uri(before_rgb),
             "after_image": rgb_to_png_data_uri(after_rgb),
             "after_image_flood_overlay": rgb_to_png_data_uri(overlay_rgb),
@@ -283,8 +479,45 @@ def _build_imagery(
             "after_scene_id": after_item.get("id"),
             "note": "True-color Sentinel-2 pixels of this exact location; red tint marks detected new water.",
         }
+        occurrence = (frequency or {}).get("occurrence_map")
+        permanent = (frequency or {}).get("permanent_water_mask")
+        if occurrence is not None and permanent is not None:
+            heatmap = render_occurrence_heatmap(occurrence, permanent, base_rgb=after_rgb)
+            imagery["water_occurrence_heatmap"] = rgb_to_png_data_uri(heatmap)
+        return imagery
     except LiveSatelliteProcessingError as exc:
         return {"error": str(exc)}
+
+
+def _blend_risk_with_history(
+    event_score: int,
+    reasons: list[str],
+    frequency: dict[str, Any],
+) -> tuple[int, str, list[str]]:
+    """Floor the event-window risk score with the observed multi-year flood record.
+
+    A quiet before/after pair must not produce a 'low' rating for a site the
+    satellite record shows flooding most years — the event window is one sample,
+    the history is the distribution.
+    """
+    from app.pipeline.risk import risk_level
+
+    annual_probability = float(frequency.get("empirical_annual_flood_probability") or 0.0)
+    flood_prone = float(frequency.get("land_flood_prone_fraction") or 0.0)
+    if annual_probability <= 0.0 and flood_prone <= 0.0:
+        return event_score, risk_level(event_score), reasons
+
+    history_floor = int(round(min(90, 55 * annual_probability + 35 * min(1.0, flood_prone * 3))))
+    blended = max(event_score, history_floor)
+    if blended > event_score:
+        flood_years = frequency.get("flood_years", [])
+        years_observed = frequency.get("years_observed", [])
+        reasons = [
+            f"location flooded in {len(flood_years)} of {len(years_observed)} observed years "
+            f"({annual_probability:.0%} empirical annual flood probability)",
+            *reasons,
+        ]
+    return blended, risk_level(blended), reasons
 
 
 def _clamp_water_threshold(value: float, low: float = -0.05, high: float = 0.35) -> float:
