@@ -1,412 +1,441 @@
-const demoAoi = {
-  type: "Polygon",
-  coordinates: [
-    [
-      [72.82, 19.02],
-      [72.85, 19.02],
-      [72.85, 19.05],
-      [72.82, 19.05],
-      [72.82, 19.02],
-    ],
-  ],
-};
+/* GeoRisk Copilot dashboard — vanilla JS, no build step. */
+"use strict";
 
-const elements = {
-  runButton: document.getElementById("run-analysis"),
-  exportGeojson: document.getElementById("export-geojson"),
-  exportGeopackage: document.getElementById("export-geopackage"),
-  exportQgis: document.getElementById("export-qgis"),
-  planScenes: document.getElementById("plan-scenes"),
-  checkIntegrations: document.getElementById("check-integrations"),
-  runLive: document.getElementById("run-live"),
-  runLiveSar: document.getElementById("run-live-sar"),
-  copernicusStac: document.getElementById("copernicus-stac"),
-  copernicusProducts: document.getElementById("copernicus-products"),
-  assetName: document.getElementById("asset-name"),
-  waterThreshold: document.getElementById("water-threshold"),
-  builtUpThreshold: document.getElementById("built-up-threshold"),
-  vegetationDrop: document.getElementById("vegetation-drop"),
-  minimumCells: document.getElementById("minimum-cells"),
-  minimumChangeCells: document.getElementById("minimum-change-cells"),
-  riskSensitivity: document.getElementById("risk-sensitivity"),
-  riskPill: document.getElementById("risk-pill"),
-  riskScore: document.getElementById("risk-score"),
-  riskLevel: document.getElementById("risk-level"),
-  currentWater: document.getElementById("metric-current-water"),
-  newWater: document.getElementById("metric-new-water"),
-  elevation: document.getElementById("metric-elevation"),
-  road: document.getElementById("metric-road"),
-  builtExpansion: document.getElementById("metric-built-expansion"),
-  vegetation: document.getElementById("metric-vegetation"),
-  exposure: document.getElementById("metric-exposure"),
-  rainfall: document.getElementById("metric-rainfall"),
-  decisionAction: document.getElementById("decision-action"),
-  decisionConfidence: document.getElementById("decision-confidence"),
-  decisionWatch: document.getElementById("decision-watch"),
-  summary: document.getElementById("summary"),
-  bullets: document.getElementById("bullets"),
-  scenePlan: document.getElementById("scene-plan"),
-  integrationStatus: document.getElementById("integration-status"),
-  copernicusResults: document.getElementById("copernicus-results"),
-  riskLayer: document.getElementById("risk-layer"),
-  layerLegend: document.getElementById("layer-legend"),
-  mapCaption: document.getElementById("map-caption"),
-  operationLog: document.getElementById("operation-log"),
-};
+const $ = (id) => document.getElementById(id);
 
-const layerStyles = [
-  { key: "current_water_extent", label: "Water extent", className: "water-extent" },
-  { key: "new_flood_water", label: "New flood water", className: "new-flood" },
-  { key: "built_up_expansion", label: "Built-up expansion", className: "built-expansion" },
-  { key: "vegetation_stress", label: "Vegetation stress", className: "vegetation-stress" },
-  { key: "asset_exposure_zones", label: "Exposure zones", className: "asset-exposure" },
-];
+const EXAMPLE_CSV = `asset_id,asset_name,latitude,longitude,buffer_km,value,category
+wh-mumbai-01,Mumbai Bhiwandi Warehouse,19.2967,73.0631,1.5,2500000,warehouse
+wh-chennai-01,Chennai Ennore Depot,13.2146,80.3204,1.0,1200000,depot
+wh-kolkata-01,Kolkata Howrah Hub,22.5958,88.2636,2.0,3400000,hub
+br-mumbai-02,Mumbai Kurla Branch,19.0726,72.8845,0.8,900000,branch
+wh-guwahati-01,Guwahati Riverside Warehouse,26.1445,91.7362,1.2,1800000,warehouse`;
 
-function percent(value) {
-  return `${((value || 0) * 100).toFixed(1)}%`;
+const LEVEL_COLORS = { low: "#1e8e3e", moderate: "#f9ab00", high: "#e8710a", severe: "#d93025" };
+const LEVELS = ["severe", "high", "moderate", "low"];
+
+let selectedPortfolioId = null;
+
+/* ------------------------------------------------------------------ helpers */
+
+function apiKey() {
+  return localStorage.getItem("georisk_api_key") || "";
 }
 
-function humanize(value) {
-  return String(value || "")
-    .replaceAll("_", " ")
-    .replace(/\b\w/g, (char) => char.toUpperCase());
-}
-
-function makePayload() {
-  return {
-    asset_id: "warehouse-mumbai-demo",
-    asset_name: elements.assetName.value || "Demo Warehouse",
-    aoi: demoAoi,
-    analysis_mode: "demo",
-    parameters: {
-      water_threshold: Number(elements.waterThreshold.value || 0.52),
-      built_up_threshold: Number(elements.builtUpThreshold.value || 0.5),
-      vegetation_drop_threshold: Number(elements.vegetationDrop.value || 0.2),
-      minimum_flood_cells: Number(elements.minimumCells.value || 6),
-      minimum_change_cells: Number(elements.minimumChangeCells.value || 8),
-      risk_sensitivity: elements.riskSensitivity.value || "balanced",
-    },
-  };
-}
-
-function lonLatBounds(aoi) {
-  const ring = aoi.coordinates[0];
-  const lons = ring.map((point) => point[0]);
-  const lats = ring.map((point) => point[1]);
-  return {
-    minLon: Math.min(...lons),
-    maxLon: Math.max(...lons),
-    minLat: Math.min(...lats),
-    maxLat: Math.max(...lats),
-  };
-}
-
-function projectPoint(point, bounds) {
-  const [lon, lat] = point;
-  const x = ((lon - bounds.minLon) / (bounds.maxLon - bounds.minLon)) * 100;
-  const y = 100 - ((lat - bounds.minLat) / (bounds.maxLat - bounds.minLat)) * 100;
-  return [x, y];
-}
-
-function drawRiskFeatures(result) {
-  const bounds = lonLatBounds(demoAoi);
-  elements.riskLayer.innerHTML = "";
-  elements.layerLegend.innerHTML = "";
-
-  let totalFeatures = 0;
-  layerStyles.forEach((layerStyle) => {
-    const features = result.layers?.[layerStyle.key]?.features || [];
-    totalFeatures += features.length;
-    features.forEach((feature) => {
-      const ring = feature.geometry.coordinates[0];
-      const pathData = ring
-        .map((point, index) => {
-          const [x, y] = projectPoint(point, bounds);
-          return `${index === 0 ? "M" : "L"} ${x.toFixed(2)} ${y.toFixed(2)}`;
-        })
-        .join(" ");
-
-      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-      path.setAttribute("class", `risk-polygon ${layerStyle.className}`);
-      path.setAttribute("d", `${pathData} Z`);
-      elements.riskLayer.appendChild(path);
-    });
-
-    const legendItem = document.createElement("span");
-    legendItem.className = `legend-item ${layerStyle.className}`;
-    legendItem.textContent = `${layerStyle.label}: ${features.length}`;
-    elements.layerLegend.appendChild(legendItem);
-  });
-
-  elements.mapCaption.textContent = `${totalFeatures} vector feature(s) generated from raster cells.`;
-}
-
-function renderResult(result) {
-  elements.riskScore.textContent = result.risk.score;
-  elements.riskLevel.textContent = result.risk.level;
-  elements.riskPill.textContent = result.risk.level;
-  elements.riskPill.className = `risk-pill ${result.risk.level}`;
-  elements.currentWater.textContent = percent(result.metrics.current_water_ratio);
-  elements.newWater.textContent = percent(result.metrics.new_water_ratio);
-  elements.elevation.textContent = percent(result.metrics.low_elevation_overlap);
-  elements.road.textContent = percent(result.metrics.road_exposure);
-  elements.builtExpansion.textContent = percent(result.metrics.built_up_expansion_ratio);
-  elements.vegetation.textContent = percent(result.metrics.vegetation_stress_ratio);
-  elements.exposure.textContent = percent(result.metrics.asset_exposure_ratio);
-  elements.rainfall.textContent = percent(result.metrics.rainfall_hotspot_ratio);
-  elements.decisionAction.textContent = humanize(result.decision?.recommended_action || "not available");
-  elements.decisionConfidence.textContent = result.decision?.confidence ? `${Math.round(result.decision.confidence * 100)}%` : "--";
-  elements.decisionWatch.innerHTML = "";
-  (result.decision?.watch_items || []).forEach((text) => {
-    const item = document.createElement("li");
-    item.textContent = text;
-    elements.decisionWatch.appendChild(item);
-  });
-  elements.summary.textContent = result.explanation.summary;
-
-  elements.bullets.innerHTML = "";
-  result.explanation.plain_english_bullets.forEach((text) => {
-    const item = document.createElement("li");
-    item.textContent = text;
-    elements.bullets.appendChild(item);
-  });
-
-  drawRiskFeatures(result);
-}
-
-async function runAnalysis() {
-  elements.runButton.disabled = true;
-  elements.runButton.textContent = "Running";
-
-  try {
-    const response = await fetch("/api/analyze", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(makePayload()),
-    });
-
-    if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.detail || "Analysis failed");
-    }
-
-    renderResult(await response.json());
-  } catch (error) {
-    elements.summary.textContent = error.message;
-  } finally {
-    elements.runButton.disabled = false;
-    elements.runButton.textContent = "Run Analysis";
-  }
-}
-
-async function postJson(url, payload) {
-  const response = await fetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(payload),
-  });
-
+async function api(path, options = {}) {
+  const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+  const key = apiKey();
+  if (key) headers["X-API-Key"] = key;
+  const response = await fetch(path, { ...options, headers });
+  let body = null;
+  try { body = await response.json(); } catch (_) { /* non-JSON */ }
   if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.detail || "Request failed");
+    const detail = body && body.detail ? body.detail : `${response.status} ${response.statusText}`;
+    throw new Error(detail);
   }
-
-  return response.json();
+  return body;
 }
 
-async function exportGeojson() {
-  elements.operationLog.textContent = "Creating GeoJSON export...";
+function setStatus(message, isError = false) {
+  const line = $("status-line");
+  line.textContent = message;
+  line.classList.toggle("status-error", isError);
+}
+
+function money(value) {
+  if (value === null || value === undefined) return "—";
+  return Number(value).toLocaleString(undefined, { maximumFractionDigits: 0 });
+}
+
+function pct(value, digits = 0) {
+  if (value === null || value === undefined) return "—";
+  return `${(Number(value) * 100).toFixed(digits)}%`;
+}
+
+function esc(text) {
+  const div = document.createElement("div");
+  div.textContent = String(text ?? "");
+  return div.innerHTML;
+}
+
+function kpi(value, label, color) {
+  return `<div class="kpi"><span class="kpi-value"${color ? ` style="color:${color}"` : ""}>${value}</span><span class="kpi-label">${label}</span></div>`;
+}
+
+function levelBadge(level) {
+  const color = LEVEL_COLORS[level] || "#5f6368";
+  return `<span class="badge" style="background:${color}">${esc(String(level || "?").toUpperCase())}</span>`;
+}
+
+function aoiFromPoint(lat, lon, bufferKm) {
+  const latDelta = bufferKm / 111.32;
+  const lonDelta = bufferKm / (111.32 * Math.max(0.1, Math.abs(Math.cos((lat * Math.PI) / 180))));
+  return {
+    type: "Polygon",
+    coordinates: [[
+      [lon - lonDelta, lat - latDelta],
+      [lon + lonDelta, lat - latDelta],
+      [lon + lonDelta, lat + latDelta],
+      [lon - lonDelta, lat + latDelta],
+      [lon - lonDelta, lat - latDelta],
+    ]],
+  };
+}
+
+function openHtmlReport(html) {
+  const blob = new Blob([html], { type: "text/html" });
+  window.open(URL.createObjectURL(blob), "_blank");
+}
+
+/* ------------------------------------------------------------------ tabs & settings */
+
+document.querySelectorAll(".tab").forEach((button) => {
+  button.addEventListener("click", () => {
+    document.querySelectorAll(".tab").forEach((tab) => tab.classList.remove("active"));
+    button.classList.add("active");
+    document.querySelectorAll(".tab-panel").forEach((panel) => panel.classList.add("hidden"));
+    $(`tab-${button.dataset.tab}`).classList.remove("hidden");
+    if (button.dataset.tab === "alerts") refreshAlertsTab();
+  });
+});
+
+$("toggle-settings").addEventListener("click", () => $("settings").classList.toggle("hidden"));
+$("api-key").value = apiKey();
+$("api-key").addEventListener("change", () => {
+  localStorage.setItem("georisk_api_key", $("api-key").value.trim());
+  checkConnection();
+});
+
+async function checkConnection() {
+  const pill = $("conn-status");
   try {
-    const result = await postJson("/api/export/geojson", makePayload());
-    elements.operationLog.textContent = `GeoJSON saved: ${result.file_path}`;
+    const health = await api("/health");
+    const needsKey = health.auth && health.auth.api_key_required;
+    pill.textContent = needsKey && !apiKey() ? "API key required" : "connected";
+    pill.className = `pill ${needsKey && !apiKey() ? "pill-warn" : "pill-ok"}`;
   } catch (error) {
-    elements.operationLog.textContent = error.message;
+    pill.textContent = "offline";
+    pill.className = "pill pill-err";
   }
 }
 
-async function exportGeopackage() {
-  elements.operationLog.textContent = "Creating GeoPackage export...";
-  try {
-    const result = await postJson("/api/export/geopackage", makePayload());
-    elements.operationLog.textContent = `GeoPackage saved: ${result.geopackage_path}`;
-  } catch (error) {
-    elements.operationLog.textContent = error.message;
-  }
-}
+/* ------------------------------------------------------------------ portfolio tab */
 
-async function exportQgis() {
-  elements.operationLog.textContent = "Creating QGIS export...";
-  try {
-    const result = await postJson("/api/export/qgis", makePayload());
-    elements.operationLog.textContent = `QGIS project saved: ${result.qgis_project_path}`;
-  } catch (error) {
-    elements.operationLog.textContent = error.message;
-  }
-}
+$("pf-example").addEventListener("click", () => { $("pf-csv").value = EXAMPLE_CSV; });
 
-async function planScenes() {
-  elements.operationLog.textContent = "Planning satellite scene searches...";
+$("pf-create").addEventListener("click", async () => {
+  const name = $("pf-name").value.trim();
+  const csv = $("pf-csv").value.trim();
+  if (!name || !csv) { setStatus("Give the portfolio a name and paste asset rows first.", true); return; }
   try {
-    const result = await postJson("/api/satellite/plan", {
-      aoi: demoAoi,
-      event_date: "2024-07-15",
-      days_before: 30,
-      days_after: 10,
-      limit: 8,
-      cloud_cover_lte: 80,
-    });
+    setStatus("Creating portfolio…");
+    const created = await api("/api/portfolios", { method: "POST", body: JSON.stringify({ name, csv }) });
+    setStatus(`Portfolio "${created.portfolio_id}" created with ${created.asset_count} assets. Now press Scan now.`);
+    selectedPortfolioId = created.portfolio_id;
+    await refreshPortfolios();
+  } catch (error) { setStatus(`Could not create portfolio: ${error.message}`, true); }
+});
 
-    elements.scenePlan.innerHTML = "";
-    result.plans.forEach((plan) => {
-      const item = document.createElement("li");
-      item.textContent = `${plan.name}: ${plan.request_body.datetime}`;
-      elements.scenePlan.appendChild(item);
-    });
-    elements.operationLog.textContent = "Scene plan ready.";
-  } catch (error) {
-    elements.operationLog.textContent = error.message;
-  }
-}
-
-async function checkIntegrations() {
-  elements.operationLog.textContent = "Checking integrations...";
+async function refreshPortfolios() {
   try {
-    const response = await fetch("/api/integrations/status");
-    if (!response.ok) {
-      throw new Error("Could not check integrations");
+    const portfolios = await api("/api/portfolios");
+    const box = $("pf-list");
+    if (!portfolios.length) {
+      box.innerHTML = '<p class="hint">No portfolios yet — create one on the left.</p>';
+      return;
     }
-    const result = await response.json();
-    elements.integrationStatus.innerHTML = "";
-    [
-      `PyQGIS: ${result.pyqgis.available ? "available" : "not available"}`,
-      `Planetary Computer signing: ${result.planetary_computer.available ? "available" : "not available"}`,
-      `Copernicus credentials: ${result.copernicus.configured ? "configured" : "not configured"}`,
-      result.pyqgis.message,
-      result.planetary_computer.message,
-      result.copernicus.message,
-    ].forEach((text) => {
-      const item = document.createElement("li");
-      item.textContent = text;
-      elements.integrationStatus.appendChild(item);
+    box.innerHTML = portfolios.map((portfolio) => `
+      <div class="pf-item ${portfolio.portfolio_id === selectedPortfolioId ? "selected" : ""}" data-id="${portfolio.portfolio_id}">
+        <div class="pf-item-head">
+          <strong>${esc(portfolio.name)}</strong>
+          ${portfolio.monitoring_enabled ? '<span class="pill pill-ok">monitoring</span>' : ""}
+        </div>
+        <div class="hint">${portfolio.asset_count} assets · value ${money(portfolio.total_value)} · mode ${esc(portfolio.analysis_mode)}</div>
+        <div class="row">
+          <button data-action="scan" type="button">Scan now</button>
+          <button data-action="report" class="ghost" type="button">Report</button>
+          <button data-action="monitor" class="ghost" type="button">${portfolio.monitoring_enabled ? "Stop monitoring" : "Monitor"}</button>
+          <button data-action="delete" class="ghost danger" type="button">Delete</button>
+        </div>
+      </div>`).join("");
+
+    box.querySelectorAll(".pf-item").forEach((item) => {
+      const id = item.dataset.id;
+      item.addEventListener("click", () => { selectedPortfolioId = id; loadSnapshot(id); });
+      item.querySelectorAll("button").forEach((button) => {
+        button.addEventListener("click", (event) => {
+          event.stopPropagation();
+          selectedPortfolioId = id;
+          const actions = { scan: scanPortfolio, report: reportPortfolio, monitor: toggleMonitoring, delete: deletePortfolio };
+          actions[button.dataset.action](id, button);
+        });
+      });
     });
-    elements.operationLog.textContent = "Integration status ready.";
-  } catch (error) {
-    elements.operationLog.textContent = error.message;
-  }
+  } catch (error) { setStatus(`Could not load portfolios: ${error.message}`, true); }
 }
 
-async function runLiveSentinel2() {
-  elements.operationLog.textContent = "Running live Sentinel-2 analysis...";
+async function scanPortfolio(id) {
   try {
-    const result = await postJson("/api/analyze/live", {
-      asset_id: "warehouse-mumbai-live",
-      asset_name: elements.assetName.value || "Demo Warehouse",
-      aoi: demoAoi,
-      event_date: "2024-07-15",
-      days_before: 30,
-      days_after: 10,
-      limit: 5,
-      cloud_cover_lte: 100,
-      water_threshold: 0.2,
-      max_size: 256,
-    });
-    renderResult(result);
-    elements.operationLog.textContent = "Live Sentinel-2 analysis complete.";
-  } catch (error) {
-    elements.operationLog.textContent = error.message;
-  }
+    setStatus("Scanning portfolio — scoring every asset…");
+    const result = await api(`/api/portfolios/${id}/scan`, { method: "POST" });
+    setStatus(`Scan complete: ${result.summary.asset_count} assets scored, ${result.alerts_raised} alert(s) raised.`);
+    await loadSnapshot(id);
+    await refreshPortfolios();
+  } catch (error) { setStatus(`Scan failed: ${error.message}`, true); }
 }
 
-async function runLiveSentinel1() {
-  elements.operationLog.textContent = "Running live Sentinel-1 SAR analysis...";
+async function loadSnapshot(id) {
   try {
-    const result = await postJson("/api/analyze/live-sar", {
-      asset_id: "warehouse-mumbai-live-sar",
-      asset_name: elements.assetName.value || "Demo Warehouse",
-      aoi: demoAoi,
-      event_date: "2024-07-15",
-      days_before: 30,
-      days_after: 15,
-      limit: 5,
-      polarization: "vv",
-      backscatter_threshold_db: -14,
-      max_size: 256,
-    });
-    renderResult(result);
-    elements.operationLog.textContent = "Live Sentinel-1 SAR analysis complete.";
-  } catch (error) {
-    elements.operationLog.textContent = error.message;
+    const snapshot = await api(`/api/portfolios/${id}/snapshot`);
+    renderSnapshot(snapshot);
+  } catch (_) {
+    $("pf-results").classList.add("hidden");
   }
 }
 
-function renderCopernicusList(rows, emptyText) {
-  elements.copernicusResults.innerHTML = "";
-  if (!rows.length) {
-    const item = document.createElement("li");
-    item.textContent = emptyText;
-    elements.copernicusResults.appendChild(item);
+function renderSnapshot(snapshot) {
+  const summary = snapshot.summary || {};
+  $("pf-results").classList.remove("hidden");
+  $("pf-results-name").textContent = snapshot.portfolio_name || snapshot.portfolio_id;
+  $("pf-scanned-at").textContent =
+    `Scanned ${String(snapshot.scanned_at || "").replace("T", " ").slice(0, 16)} in "${snapshot.analysis_mode}" mode. ` +
+    "Value at risk = insured value of assets rated high or severe. Expected annual loss appears when live/deep scans supply flood probabilities.";
+
+  const eal = summary.portfolio_expected_annual_loss || 0;
+  $("pf-kpis").innerHTML = [
+    kpi(money(summary.total_value), "Total insured value"),
+    kpi(money(summary.value_at_risk), `Value at high/severe risk (${pct(summary.value_at_risk_ratio)})`, LEVEL_COLORS.severe),
+    kpi(String(summary.value_weighted_risk_score ?? "—"), "Value-weighted risk score (0–100)"),
+    kpi(eal ? money(eal) : "—", "Expected annual loss (live/deep scans)"),
+  ].join("");
+
+  const counts = summary.risk_level_counts || {};
+  const values = summary.value_by_risk_level || {};
+  const total = Math.max(1, summary.asset_count || 0);
+  $("pf-distribution").innerHTML = LEVELS
+    .filter((level) => counts[level])
+    .map((level) => `<div class="dist-seg" style="width:${(counts[level] / total) * 100}%;background:${LEVEL_COLORS[level]}" title="${level}: ${counts[level]}"></div>`)
+    .join("") || '<div class="hint">No assets scored.</div>';
+  $("pf-dist-legend").innerHTML = LEVELS
+    .map((level) => `<span><span class="dot" style="background:${LEVEL_COLORS[level]}"></span>${level}: ${counts[level] || 0} asset(s), ${money(values[level] || 0)}</span>`)
+    .join("");
+
+  const rows = (summary.top_risks || []).map((item) => {
+    const full = (snapshot.assets || []).find((asset) => asset.asset_id === item.asset_id) || {};
+    return `<tr>
+      <td>${esc(item.asset_name)}<div class="hint">${esc(item.asset_id)}</div></td>
+      <td>${esc(full.category || "—")}</td>
+      <td class="num">${money(item.value)}</td>
+      <td class="num">${item.risk_score}</td>
+      <td>${levelBadge(item.risk_level)}</td>
+      <td class="num">${full.annual_flood_probability != null ? pct(full.annual_flood_probability) : "—"}</td>
+      <td class="num">${full.expected_annual_loss != null ? money(full.expected_annual_loss) : "—"}</td>
+    </tr>`;
+  }).join("");
+  $("pf-top-table").querySelector("tbody").innerHTML =
+    rows || '<tr><td colspan="7" class="hint">Run a scan to populate.</td></tr>';
+
+  const failures = snapshot.failures || [];
+  $("pf-failures").textContent = failures.length
+    ? `${failures.length} asset(s) could not be analyzed: ${failures.map((f) => f.asset_id).join(", ")}`
+    : "";
+}
+
+async function reportPortfolio(id, button) {
+  try {
+    if (button) button.disabled = true;
+    setStatus("Building portfolio report…");
+    const result = await api(`/api/reports/portfolio/${id}`, { method: "POST", body: JSON.stringify({ format: "html" }) });
+    openHtmlReport(result.html);
+    setStatus("Report opened in a new tab (also saved server-side under exports/).");
+  } catch (error) { setStatus(`Report failed: ${error.message}`, true); }
+  finally { if (button) button.disabled = false; }
+}
+
+async function toggleMonitoring(id, button) {
+  try {
+    const enable = button.textContent.trim() === "Monitor";
+    await api(`/api/portfolios/${id}/monitoring`, { method: "POST", body: JSON.stringify({ enabled: enable }) });
+    setStatus(enable
+      ? "Monitoring enabled — this portfolio will be re-scanned automatically and alerts raised on change."
+      : "Monitoring stopped for this portfolio.");
+    await refreshPortfolios();
+  } catch (error) { setStatus(`Monitoring change failed: ${error.message}`, true); }
+}
+
+async function deletePortfolio(id) {
+  if (!window.confirm("Delete this portfolio and its snapshots?")) return;
+  try {
+    await api(`/api/portfolios/${id}`, { method: "DELETE" });
+    if (selectedPortfolioId === id) { selectedPortfolioId = null; $("pf-results").classList.add("hidden"); }
+    setStatus("Portfolio deleted.");
+    await refreshPortfolios();
+  } catch (error) { setStatus(`Delete failed: ${error.message}`, true); }
+}
+
+/* ------------------------------------------------------------------ guided demo */
+
+$("guided-demo").addEventListener("click", async () => {
+  try {
+    $("pf-csv").value = EXAMPLE_CSV;
+    $("pf-name").value = "Example India Logistics";
+    setStatus("Guided demo: creating an example portfolio of 5 real Indian locations…");
+    const created = await api("/api/portfolios", {
+      method: "POST",
+      body: JSON.stringify({ name: `Example India Logistics ${new Date().toISOString().slice(11, 19)}`, csv: EXAMPLE_CSV }),
+    });
+    selectedPortfolioId = created.portfolio_id;
+    setStatus("Guided demo: scanning all 5 assets…");
+    await api(`/api/portfolios/${created.portfolio_id}/scan`, { method: "POST" });
+    await refreshPortfolios();
+    await loadSnapshot(created.portfolio_id);
+    $("pf-results").scrollIntoView({ behavior: "smooth" });
+    setStatus("Guided demo done: every asset scored, portfolio KPIs below. Next: press Monitor on the portfolio, or try the Deep location analysis tab.");
+  } catch (error) { setStatus(`Demo failed: ${error.message}`, true); }
+});
+
+/* ------------------------------------------------------------------ deep tab */
+
+let lastDeepAssetId = null;
+
+$("dp-run").addEventListener("click", async () => {
+  const button = $("dp-run");
+  const progress = $("dp-progress");
+  const lat = Number($("dp-lat").value);
+  const lon = Number($("dp-lon").value);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+    setStatus("Enter a valid latitude and longitude.", true);
     return;
   }
-  rows.forEach((text) => {
-    const item = document.createElement("li");
-    item.textContent = text;
-    elements.copernicusResults.appendChild(item);
-  });
-}
-
-async function searchCopernicusStac() {
-  elements.operationLog.textContent = "Searching Copernicus STAC...";
+  const payload = {
+    asset_id: `ui-${Date.now()}`,
+    asset_name: $("dp-name").value.trim() || "Unnamed asset",
+    aoi: aoiFromPoint(lat, lon, Number($("dp-buffer").value) || 1.0),
+    event_date: $("dp-date").value || "2024-03-01",
+    asset_value: Number($("dp-value").value) || 0,
+    asset_category: $("dp-category").value,
+    history_years: null,
+    background: true,
+  };
+  button.disabled = true;
+  $("dp-results").classList.add("hidden");
+  const startedAt = Date.now();
   try {
-    const result = await postJson("/api/copernicus/stac/search", {
-      bbox: [72.7, 18.8, 73.1, 19.3],
-      date_range: "2024-07-01/2024-07-31",
-      collections: ["sentinel-2-l2a"],
-      limit: 5,
-      cloud_cover_lte: 80,
-    });
-    renderCopernicusList(
-      result.items.map((item) => `${item.id} (${item.collection})`),
-      result.error || "No Copernicus STAC items found.",
-    );
-    elements.operationLog.textContent = `Copernicus STAC returned ${result.raw_count} item(s).`;
+    setStatus("Deep analysis submitted — fetching real satellite scenes.");
+    const job = await api("/api/analyze/deep", { method: "POST", body: JSON.stringify(payload) });
+    for (;;) {
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+      const state = await api(`/api/jobs/${job.job_id}`);
+      const elapsed = Math.round((Date.now() - startedAt) / 1000);
+      progress.textContent = `status: ${state.status} · ${elapsed}s elapsed (typically 60–180s)`;
+      if (state.status === "succeeded") { renderDeep(state.result); break; }
+      if (state.status === "failed") throw new Error(state.error || "analysis failed");
+    }
+    setStatus("Deep analysis complete — real imagery and financials below.");
   } catch (error) {
-    elements.operationLog.textContent = error.message;
-  }
+    setStatus(`Deep analysis failed: ${error.message}`, true);
+    progress.textContent = "";
+  } finally { button.disabled = false; }
+});
+
+function renderDeep(analysis) {
+  lastDeepAssetId = analysis.asset.asset_id;
+  $("dp-results").classList.remove("hidden");
+  $("dp-progress").textContent = "";
+
+  const risk = analysis.risk || {};
+  const color = LEVEL_COLORS[risk.level] || "#5f6368";
+  $("dp-score").textContent = risk.score ?? "—";
+  $("dp-level").textContent = String(risk.level || "").toUpperCase();
+  $("dp-risk-banner").style.borderColor = color;
+  $("dp-level").style.color = color;
+  $("dp-reasons").innerHTML = (risk.main_reasons || []).map((reason) => `<div>• ${esc(reason)}</div>`).join("");
+
+  $("dp-findings").innerHTML = (analysis.findings || []).map((finding, index) =>
+    `<div class="finding"><strong>${index + 1}. ${esc(finding.title)}</strong><p>${esc(finding.detail)}</p></div>`).join("")
+    || '<p class="hint">No findings returned.</p>';
+
+  const imagery = analysis.imagery || {};
+  const images = [
+    ["before_image", "Before"],
+    ["after_image", "After"],
+    ["after_image_flood_overlay", "After — new water in red"],
+    ["water_occurrence_heatmap", "Water occurrence — permanent (blue), flood-prone (yellow→red)"],
+  ];
+  $("dp-images").innerHTML = images
+    .filter(([key]) => imagery[key])
+    .map(([key, label]) => `<figure><img src="${imagery[key]}" alt="${esc(label)}" /><figcaption>${esc(label)}</figcaption></figure>`)
+    .join("") || `<p class="hint">${esc(imagery.error || "No imagery returned.")}</p>`;
+
+  const frequency = analysis.flood_frequency || {};
+  const floodYears = frequency.flood_years || [];
+  $("dp-history-kpis").innerHTML = frequency.observation_count ? [
+    kpi(pct(frequency.empirical_annual_flood_probability), "Empirical annual flood probability"),
+    kpi(String(floodYears.length), `Flood years observed${floodYears.length ? ` (${floodYears.join(", ")})` : ""}`),
+    kpi(pct(frequency.land_flood_prone_fraction), "Of land observed flooded at least occasionally"),
+    kpi(String(frequency.observation_count), `Real observations, ${(frequency.years_observed || []).length} years`),
+  ].join("") : `<p class="hint">${esc(frequency.error || "No flood history available.")}</p>`;
+
+  const terrain = analysis.terrain || {};
+  $("dp-terrain-line").textContent = terrain.elevation_m
+    ? `Terrain: ${terrain.elevation_m.min}–${terrain.elevation_m.max} m elevation, ${Math.round((terrain.near_sea_level_fraction || 0) * 100)}% within 2 m of sea level. ${terrain.drainage_assessment || ""}`
+    : (terrain.error ? `Terrain unavailable: ${terrain.error}` : "");
+
+  const financial = analysis.financial || {};
+  $("dp-fin-kpis").innerHTML = financial.expected_annual_loss != null ? [
+    kpi(money(financial.expected_annual_loss), `Expected annual loss (${pct(financial.loss_to_value_ratio, 2)} of value)`),
+    kpi(money(financial.probable_maximum_loss), "Probable maximum loss (severe event)", LEVEL_COLORS.severe),
+    kpi(money(financial.premium_indication_annual), "Indicative annual premium"),
+    kpi(money(financial.ten_year_expected_loss), "10-year expected loss"),
+  ].join("") : '<p class="hint">Set an asset value to get loss estimates.</p>';
 }
 
-async function searchCopernicusProducts() {
-  elements.operationLog.textContent = "Searching Copernicus OData products...";
+$("dp-report").addEventListener("click", async () => {
+  if (!lastDeepAssetId) return;
   try {
-    const result = await postJson("/api/copernicus/products/search", {
-      bbox: [72.7, 18.8, 73.1, 19.3],
-      date_start: "2024-07-01T00:00:00.000Z",
-      date_end: "2024-07-31T23:59:59.999Z",
-      collection_name: "SENTINEL-2",
-      limit: 5,
+    setStatus("Building full report…");
+    const result = await api("/api/reports/asset", { method: "POST", body: JSON.stringify({ asset_id: lastDeepAssetId }) });
+    openHtmlReport(result.html);
+    setStatus("Full report opened in a new tab.");
+  } catch (error) { setStatus(`Report failed: ${error.message}`, true); }
+});
+
+/* ------------------------------------------------------------------ alerts tab */
+
+$("alerts-unack").addEventListener("change", refreshAlertsTab);
+
+async function refreshAlertsTab() {
+  try {
+    const status = await api("/api/monitoring/status");
+    $("mon-kpis").innerHTML = [
+      kpi(status.running ? "ON" : "idle", "Background monitor", status.running ? LEVEL_COLORS.low : undefined),
+      kpi(`${Math.round(status.interval_seconds / 3600)}h`, "Re-scan interval"),
+      kpi(String((status.monitored_portfolios || []).length), "Portfolios monitored"),
+      kpi(`±${status.score_delta_threshold}`, "Score change that triggers an alert"),
+    ].join("");
+
+    const unackOnly = $("alerts-unack").checked;
+    const alerts = await api(`/api/alerts?unacknowledged_only=${unackOnly}&limit=50`);
+    $("alerts-list").innerHTML = alerts.length ? alerts.map((alert) => `
+      <div class="alert-item ${alert.acknowledged ? "acked" : ""}">
+        <div>
+          <div>${esc(alert.message)}</div>
+          <div class="hint">${String(alert.created_at || "").replace("T", " ").slice(0, 16)} · ${esc(alert.portfolio_name)}</div>
+        </div>
+        ${alert.acknowledged ? '<span class="hint">acknowledged</span>' : `<button class="ghost" data-id="${alert.alert_id}" type="button">Acknowledge</button>`}
+      </div>`).join("")
+      : '<p class="hint">No alerts yet. Enable monitoring on a portfolio, then re-scan after conditions change.</p>';
+
+    $("alerts-list").querySelectorAll("button[data-id]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        await api(`/api/alerts/${button.dataset.id}/ack`, { method: "POST" });
+        refreshAlertsTab();
+      });
     });
-    renderCopernicusList(
-      result.products.map((item) => `${item.name} (${item.id})`),
-      result.error || "No Copernicus products found.",
-    );
-    elements.operationLog.textContent = `Copernicus OData returned ${result.raw_count} product(s).`;
-  } catch (error) {
-    elements.operationLog.textContent = error.message;
-  }
+  } catch (error) { setStatus(`Could not load monitoring status: ${error.message}`, true); }
 }
 
-elements.runButton.addEventListener("click", runAnalysis);
-elements.exportGeojson.addEventListener("click", exportGeojson);
-elements.exportGeopackage.addEventListener("click", exportGeopackage);
-elements.exportQgis.addEventListener("click", exportQgis);
-elements.planScenes.addEventListener("click", planScenes);
-elements.checkIntegrations.addEventListener("click", checkIntegrations);
-elements.runLive.addEventListener("click", runLiveSentinel2);
-elements.runLiveSar.addEventListener("click", runLiveSentinel1);
-elements.copernicusStac.addEventListener("click", searchCopernicusStac);
-elements.copernicusProducts.addEventListener("click", searchCopernicusProducts);
-runAnalysis();
-checkIntegrations();
+/* ------------------------------------------------------------------ boot */
+
+$("pf-csv").value = EXAMPLE_CSV;
+checkConnection();
+refreshPortfolios();

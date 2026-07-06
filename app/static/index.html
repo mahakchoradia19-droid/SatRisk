@@ -3,153 +3,183 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>GeoRisk Copilot</title>
+    <title>GeoRisk Copilot — satellite flood risk for portfolios</title>
     <link rel="stylesheet" href="/static/styles.css" />
   </head>
   <body>
-    <main class="app-shell">
-      <section class="top-bar">
+    <main class="shell">
+      <header class="topbar">
         <div>
-          <p class="eyebrow">Satellite risk API</p>
+          <p class="eyebrow">Satellite risk intelligence</p>
           <h1>GeoRisk Copilot</h1>
-        </div>
-        <button id="run-analysis" type="button">Run Analysis</button>
-      </section>
-
-      <section class="workspace">
-        <aside class="control-panel">
-          <h2>Input</h2>
-          <label for="asset-name">Asset name</label>
-          <input id="asset-name" value="Demo Warehouse" />
-
-          <label for="water-threshold">Water threshold</label>
-          <input id="water-threshold" type="number" min="0.1" max="0.9" step="0.01" value="0.52" />
-
-          <label for="built-up-threshold">Built-up threshold</label>
-          <input id="built-up-threshold" type="number" min="0.1" max="0.9" step="0.01" value="0.50" />
-
-          <label for="vegetation-drop">Vegetation drop threshold</label>
-          <input id="vegetation-drop" type="number" min="0.05" max="0.8" step="0.01" value="0.20" />
-
-          <label for="minimum-cells">Minimum flood cells</label>
-          <input id="minimum-cells" type="number" min="1" max="50" step="1" value="6" />
-
-          <label for="minimum-change-cells">Minimum change cells</label>
-          <input id="minimum-change-cells" type="number" min="1" max="50" step="1" value="8" />
-
-          <label for="risk-sensitivity">Risk sensitivity</label>
-          <select id="risk-sensitivity">
-            <option value="balanced">balanced</option>
-            <option value="careful">careful</option>
-            <option value="aggressive">aggressive</option>
-          </select>
-
-          <p class="helper-text">
-            The demo uses a fixed Mumbai-style AOI so the result is repeatable. Live imagery is wired
-            through STAC search as the next step.
+          <p class="tagline">
+            Know which of your properties flood — from 10 years of real satellite observations —
+            before you insure, lend against, or lease them.
           </p>
+        </div>
+        <div class="topbar-right">
+          <span id="conn-status" class="pill pill-muted">checking…</span>
+          <button id="toggle-settings" class="ghost" type="button">API key</button>
+        </div>
+      </header>
 
-          <h2>Operations</h2>
-          <div class="button-stack">
-            <button id="export-geojson" type="button">Export GeoJSON</button>
-            <button id="export-geopackage" type="button">Export GeoPackage</button>
-            <button id="export-qgis" type="button">Export QGIS</button>
-            <button id="plan-scenes" type="button">Plan Scenes</button>
-            <button id="check-integrations" type="button">Check Integrations</button>
-            <button id="run-live" type="button">Run Live Sentinel-2</button>
-            <button id="run-live-sar" type="button">Run Live Sentinel-1</button>
-            <button id="copernicus-stac" type="button">Copernicus STAC</button>
-            <button id="copernicus-products" type="button">Copernicus Products</button>
-          </div>
-          <p id="operation-log" class="helper-text">Ready.</p>
-        </aside>
-
-        <section class="map-panel">
-          <div class="map-header">
-            <div>
-              <h2>Risk Vector Layers</h2>
-              <p id="map-caption">Run an analysis to draw satellite-derived polygons.</p>
-            </div>
-            <span id="risk-pill" class="risk-pill">waiting</span>
-          </div>
-          <svg id="map" viewBox="0 0 100 100" role="img" aria-label="Flood vector map">
-            <rect class="map-base" x="0" y="0" width="100" height="100"></rect>
-            <path class="river" d="M 8 52 C 18 48, 25 58, 34 52 C 45 44, 54 46, 65 54 C 78 62, 87 55, 96 51"></path>
-            <path class="road" d="M 5 68 C 22 55, 42 63, 57 52 C 74 41, 86 46, 98 37"></path>
-            <g id="risk-layer"></g>
-          </svg>
-          <div class="legend" id="layer-legend"></div>
-        </section>
-
-        <section class="results-panel">
-          <h2>Result</h2>
-          <div class="score-row">
-            <div>
-              <p class="metric-label">Risk score</p>
-              <p id="risk-score" class="score">--</p>
-            </div>
-            <div>
-              <p class="metric-label">Risk level</p>
-              <p id="risk-level" class="level">waiting</p>
-            </div>
-          </div>
-
-          <div class="metric-grid">
-            <div>
-              <p class="metric-label">Current water</p>
-              <p id="metric-current-water">--</p>
-            </div>
-            <div>
-              <p class="metric-label">New flood water</p>
-              <p id="metric-new-water">--</p>
-            </div>
-            <div>
-              <p class="metric-label">Low elevation</p>
-              <p id="metric-elevation">--</p>
-            </div>
-            <div>
-              <p class="metric-label">Road exposure</p>
-              <p id="metric-road">--</p>
-            </div>
-            <div>
-              <p class="metric-label">Built-up expansion</p>
-              <p id="metric-built-expansion">--</p>
-            </div>
-            <div>
-              <p class="metric-label">Vegetation stress</p>
-              <p id="metric-vegetation">--</p>
-            </div>
-            <div>
-              <p class="metric-label">Exposure zones</p>
-              <p id="metric-exposure">--</p>
-            </div>
-            <div>
-              <p class="metric-label">Rainfall hotspot</p>
-              <p id="metric-rainfall">--</p>
-            </div>
-          </div>
-
-          <h3>Decision</h3>
-          <div class="decision-box">
-            <p><strong id="decision-action">waiting</strong></p>
-            <p>Confidence: <span id="decision-confidence">--</span></p>
-            <ul id="decision-watch" class="bullets"></ul>
-          </div>
-
-          <h3>Explanation</h3>
-          <p id="summary" class="summary">No analysis yet.</p>
-          <ul id="bullets" class="bullets"></ul>
-
-          <h3>Scene Plan</h3>
-          <ul id="scene-plan" class="bullets"></ul>
-
-          <h3>Integration Status</h3>
-          <ul id="integration-status" class="bullets"></ul>
-
-          <h3>Copernicus</h3>
-          <ul id="copernicus-results" class="bullets"></ul>
-        </section>
+      <section id="settings" class="settings hidden">
+        <label for="api-key">API key (sent as <code>X-API-Key</code> with every request — leave empty in local demo mode)</label>
+        <input id="api-key" type="password" placeholder="grk_…" autocomplete="off" />
+        <p class="hint">Stored only in this browser. Create organization keys via <code>POST /api/admin/orgs</code>.</p>
       </section>
+
+      <section class="howto">
+        <div class="howto-step"><span class="step-num">1</span>
+          <div><strong>Add your assets</strong><br />Paste a CSV of locations and values — warehouses, branches, collateral.</div></div>
+        <div class="howto-step"><span class="step-num">2</span>
+          <div><strong>Scan the portfolio</strong><br />Every asset gets a flood-risk score; the portfolio gets value-at-risk and expected annual loss.</div></div>
+        <div class="howto-step"><span class="step-num">3</span>
+          <div><strong>Monitor &amp; report</strong><br />Background re-scans raise alerts when risk changes; one click makes an underwriter-ready report.</div></div>
+        <button id="guided-demo" type="button">▶ Run the 30-second demo</button>
+      </section>
+
+      <nav class="tabs">
+        <button class="tab active" data-tab="portfolio" type="button">Portfolio risk</button>
+        <button class="tab" data-tab="deep" type="button">Deep location analysis</button>
+        <button class="tab" data-tab="alerts" type="button">Monitoring &amp; alerts</button>
+      </nav>
+
+      <p id="status-line" class="status-line">Ready.</p>
+
+      <!-- ============================ PORTFOLIO TAB ============================ -->
+      <section id="tab-portfolio" class="tab-panel">
+        <div class="grid-2">
+          <div class="card">
+            <h2><span class="step-num">1</span> Add your assets</h2>
+            <p class="explain">
+              One row per asset: <code>asset_id, asset_name, latitude, longitude</code> and optionally
+              <code>buffer_km</code> (area around the point to analyze), <code>value</code>
+              (insured/collateral value — powers the money numbers), <code>category</code>.
+            </p>
+            <label for="pf-name">Portfolio name</label>
+            <input id="pf-name" value="India Logistics" />
+            <label for="pf-csv">Assets (CSV)</label>
+            <textarea id="pf-csv" rows="7" spellcheck="false"></textarea>
+            <div class="row">
+              <button id="pf-example" class="ghost" type="button">Load example</button>
+              <button id="pf-create" type="button">Create portfolio</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2><span class="step-num">2</span> Your portfolios</h2>
+            <p class="explain">
+              Select a portfolio, then <strong>Scan now</strong> to score every asset.
+              <strong>Monitor</strong> keeps re-scanning it in the background and raises alerts on change.
+            </p>
+            <div id="pf-list" class="pf-list"><p class="hint">No portfolios yet — create one on the left.</p></div>
+          </div>
+        </div>
+
+        <div id="pf-results" class="card hidden">
+          <h2><span class="step-num">3</span> Portfolio risk — <span id="pf-results-name"></span></h2>
+          <p class="explain" id="pf-scanned-at"></p>
+          <div class="kpis" id="pf-kpis"></div>
+          <h3>Risk distribution <span class="hint">— how many assets (and how much value) sit in each band</span></h3>
+          <div id="pf-distribution" class="dist-bar"></div>
+          <div id="pf-dist-legend" class="legend-row"></div>
+          <h3>Highest-risk assets <span class="hint">— where to send attention first</span></h3>
+          <table class="table" id="pf-top-table">
+            <thead><tr><th>Asset</th><th>Category</th><th class="num">Value</th><th class="num">Score</th><th>Level</th><th class="num">P(flood)/yr</th><th class="num">Expected loss/yr</th></tr></thead>
+            <tbody></tbody>
+          </table>
+          <p id="pf-failures" class="hint"></p>
+        </div>
+      </section>
+
+      <!-- ============================ DEEP TAB ============================ -->
+      <section id="tab-deep" class="tab-panel hidden">
+        <div class="card">
+          <h2>Deep analysis of one location</h2>
+          <p class="explain">
+            This is the full engine on a single site: real Sentinel-2 photos (before / after / flood overlay),
+            a pixel-by-pixel <strong>water-occurrence map</strong> built from up to 10 years of observations,
+            terrain from the Copernicus elevation model, and the financial translation — expected annual loss,
+            probable maximum loss, indicative premium. It streams real satellite data, so it takes
+            <strong>1–3 minutes</strong>; progress is shown below.
+          </p>
+          <div class="grid-form">
+            <div><label for="dp-name">Asset name</label><input id="dp-name" value="Mumbai Demo Warehouse" /></div>
+            <div><label for="dp-lat">Latitude</label><input id="dp-lat" type="number" step="0.0001" value="19.035" /></div>
+            <div><label for="dp-lon">Longitude</label><input id="dp-lon" type="number" step="0.0001" value="72.835" /></div>
+            <div><label for="dp-buffer">Buffer (km) <span class="hint">area around the point</span></label><input id="dp-buffer" type="number" step="0.1" min="0.2" max="10" value="1.5" /></div>
+            <div><label for="dp-value">Asset value <span class="hint">for loss estimates</span></label><input id="dp-value" type="number" value="25000000" /></div>
+            <div><label for="dp-category">Category</label>
+              <select id="dp-category"><option>warehouse</option><option>depot</option><option>hub</option><option>factory</option><option>branch</option><option>office</option></select></div>
+            <div><label for="dp-date">Event date <span class="hint">analysis is centered here</span></label><input id="dp-date" type="date" value="2024-03-01" /></div>
+          </div>
+          <div class="row">
+            <button id="dp-run" type="button">Analyze with real satellite data</button>
+            <span id="dp-progress" class="hint"></span>
+          </div>
+        </div>
+
+        <div id="dp-results" class="hidden">
+          <div class="card">
+            <div class="risk-banner" id="dp-risk-banner">
+              <div><span class="risk-score" id="dp-score">—</span><span class="risk-level" id="dp-level"></span></div>
+              <div id="dp-reasons" class="risk-reasons"></div>
+            </div>
+          </div>
+          <div class="card">
+            <h3>Key findings <span class="hint">— plain-language conclusions, each backed by the data below</span></h3>
+            <div id="dp-findings"></div>
+          </div>
+          <div class="card">
+            <h3>Satellite imagery of this exact location</h3>
+            <p class="explain">Real Sentinel-2 pixels. The occurrence map colors permanent water blue and land
+            that has been observed flooded yellow→red by frequency.</p>
+            <div class="img-grid" id="dp-images"></div>
+          </div>
+          <div class="grid-2">
+            <div class="card">
+              <h3>Observed flood history</h3>
+              <p class="explain">Measured from real observations across the archive — not modeled.</p>
+              <div class="kpis" id="dp-history-kpis"></div>
+              <p class="hint" id="dp-terrain-line"></p>
+            </div>
+            <div class="card">
+              <h3>Financial exposure (indicative)</h3>
+              <p class="explain">Observed flood probability × damage ratio × asset value; assumptions are in the full report.</p>
+              <div class="kpis" id="dp-fin-kpis"></div>
+            </div>
+          </div>
+          <div class="row">
+            <button id="dp-report" type="button">Open full underwriter report</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================ ALERTS TAB ============================ -->
+      <section id="tab-alerts" class="tab-panel hidden">
+        <div class="card">
+          <h2>Continuous monitoring</h2>
+          <p class="explain">
+            Portfolios with monitoring enabled are re-scanned automatically. When an asset's risk level changes
+            or its score moves by 10+ points, an alert is raised here (and POSTed to your webhook if
+            <code>ALERT_WEBHOOK_URL</code> is set). This is the "someone watching your portfolio every day" job, automated.
+          </p>
+          <div class="kpis" id="mon-kpis"></div>
+        </div>
+        <div class="card">
+          <div class="row space-between">
+            <h3>Alerts</h3>
+            <label class="hint"><input id="alerts-unack" type="checkbox" /> unacknowledged only</label>
+          </div>
+          <div id="alerts-list"><p class="hint">No alerts yet. Enable monitoring on a portfolio, then re-scan after conditions change.</p></div>
+        </div>
+      </section>
+
+      <footer class="foot">
+        <span>API docs: <a href="/docs" target="_blank" rel="noopener">/docs</a></span>
+        <span id="foot-note">Demo mode uses deterministic rasters; deep analysis uses real Sentinel-2 imagery.</span>
+      </footer>
     </main>
     <script src="/static/app.js"></script>
   </body>

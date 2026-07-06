@@ -21,6 +21,10 @@ And on top of *that*, it is now a platform, not a one-shot tool:
 - **Continuous monitoring** — enable monitoring on a portfolio and a background scheduler re-scans it, diffs risk against the previous snapshot, and raises alerts when an asset's risk level changes or its score jumps. Alerts can be pushed to a webhook (Slack, internal service).
 - **Underwriter reports** — decision-grade HTML reports (zero extra dependencies) and PDF reports (with `reportlab`) for single assets and whole portfolios.
 - **Multi-tenant API** — organizations with their own hashed API keys, plan tiers (starter / professional / enterprise), monthly call quotas, per-minute rate limits, and per-endpoint usage metering.
+- **A self-explanatory dashboard** at `/` — the whole workflow on screen: paste a CSV of assets,
+  scan, read KPIs (value at risk, expected annual loss), toggle monitoring, acknowledge alerts,
+  run deep single-location analyses with live progress and real satellite images, and open
+  underwriter reports — every step explained inline, plus a one-click 30-second guided demo.
 - **Deep real-imagery analysis** (`POST /api/analyze/deep`) — no synthetic rasters: real Sentinel-2 pixels of the exact location. True-color before/after images with the detected flood overlay, cloud masking from the scene classification layer, per-scene adaptive Otsu water thresholds, NDVI/NDBI change detection, self-healing scene search that widens windows through cloudy periods, per-AOI cloud-quality grading, and a historical index timeline sampled from the full archive back to 2015 with trend and anomaly statistics. Reports embed the actual satellite images and the timeline chart.
 
 ## Why this is worth building
