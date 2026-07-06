@@ -19,6 +19,14 @@ class AppSettings:
     download_dir: str
     data_dir: str
     max_background_jobs: int
+    max_queued_jobs: int
+    max_retained_job_results: int
+    max_concurrent_heavy_scans: int
+    inline_scan_wait_seconds: float
+    raster_window_max_size: int
+    gdal_cache_max_mb: int
+    celery_broker_url: str | None
+    celery_result_backend: str | None
     monitor_interval_seconds: int
     monitor_score_delta: int
     alert_webhook_url: str | None
@@ -38,7 +46,15 @@ def get_settings() -> AppSettings:
         export_dir=os.getenv("EXPORT_DIR", "exports"),
         download_dir=os.getenv("DOWNLOAD_DIR", "downloads"),
         data_dir=os.getenv("DATA_DIR", "data"),
-        max_background_jobs=int(os.getenv("MAX_BACKGROUND_JOBS", "8")),
+        max_background_jobs=int(os.getenv("MAX_BACKGROUND_JOBS", "4")),
+        max_queued_jobs=int(os.getenv("MAX_QUEUED_JOBS", "32")),
+        max_retained_job_results=int(os.getenv("MAX_RETAINED_JOB_RESULTS", "40")),
+        max_concurrent_heavy_scans=int(os.getenv("MAX_CONCURRENT_HEAVY_SCANS", "2")),
+        inline_scan_wait_seconds=float(os.getenv("INLINE_SCAN_WAIT_SECONDS", "10")),
+        raster_window_max_size=int(os.getenv("RASTER_WINDOW_MAX_SIZE", "512")),
+        gdal_cache_max_mb=int(os.getenv("GDAL_CACHE_MAX_MB", "128")),
+        celery_broker_url=_none_if_blank(os.getenv("CELERY_BROKER_URL")),
+        celery_result_backend=_none_if_blank(os.getenv("CELERY_RESULT_BACKEND")),
         monitor_interval_seconds=int(os.getenv("MONITOR_INTERVAL_SECONDS", "21600")),
         monitor_score_delta=int(os.getenv("MONITOR_SCORE_DELTA", "10")),
         alert_webhook_url=_none_if_blank(os.getenv("ALERT_WEBHOOK_URL")),

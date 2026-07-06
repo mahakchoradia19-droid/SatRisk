@@ -5,7 +5,9 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Header, HTTPException
 
 from app.auth.api_key import check_api_key, expected_api_key
-from app.jobs.manager import job_manager, job_to_dict
+from app.config.settings import get_settings
+from app.jobs.manager import JobQueueFullError, job_manager, job_to_dict
+from app.pipeline.scan_gate import ScanCapacityError, scan_gate
 from app.monitoring.alerts import alert_store
 from app.monitoring.scheduler import monitoring_scheduler
 from app.pipeline.analysis import run_asset_risk_analysis
@@ -165,11 +167,18 @@ def analyze_portfolio(
     portfolio = _get_org_portfolio(portfolio_id, org)
     background = bool((payload or {}).get("background", len(portfolio.assets) > 100))
     if background:
-        job = job_manager.submit(
-            job_type="portfolio:analyze",
-            payload={"asset_id": portfolio.portfolio_id, "asset_name": portfolio.name},
-            func=lambda _payload: run_portfolio_analysis(portfolio),
-        )
+        try:
+            job = job_manager.submit(
+                job_type="portfolio:analyze",
+                payload={
+                    "portfolio_id": portfolio.portfolio_id,
+                    "asset_id": portfolio.portfolio_id,
+                    "asset_name": portfolio.name,
+                },
+                func=lambda _payload: run_portfolio_analysis(portfolio),
+            )
+        except JobQueueFullError as exc:
+            raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": "60"}) from exc
         return job_to_dict(job, include_result=False)
     return run_portfolio_analysis(portfolio)
 
@@ -220,7 +229,9 @@ def scan_portfolio(portfolio_id: str, x_api_key: ApiKeyHeader = None) -> dict[st
 @platform_router.get("/api/monitoring/status")
 def monitoring_status(x_api_key: ApiKeyHeader = None) -> dict[str, Any]:
     _resolve_org(x_api_key, "monitoring.status")
-    return monitoring_scheduler.status()
+    status = monitoring_scheduler.status()
+    status["capacity"] = {**scan_gate.status(), **job_manager.stats()}
+    return status
 
 
 @platform_router.get("/api/alerts")
@@ -263,15 +274,23 @@ def analyze_deep(payload: dict[str, Any], x_api_key: ApiKeyHeader = None) -> dic
     if "aoi" not in payload:
         raise HTTPException(status_code=400, detail="Send an AOI polygon.")
     if payload.get("background"):
-        job = job_manager.submit(
-            job_type="analysis:deep",
-            payload=payload,
-            func=run_deep_live_analysis,
-            on_success=storage_service.save_analysis,
-        )
+        try:
+            job = job_manager.submit(
+                job_type="analysis:deep",
+                payload=payload,
+                func=run_deep_live_analysis,
+                on_success=storage_service.save_analysis,
+            )
+        except JobQueueFullError as exc:
+            raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": "60"}) from exc
         return job_to_dict(job, include_result=False)
+    # Inline scans wait briefly for a scan slot; when saturated the client gets a
+    # 429 and should resubmit with {"background": true} instead of holding a request open.
+    payload.setdefault("scan_wait_seconds", get_settings().inline_scan_wait_seconds)
     try:
         analysis = run_deep_live_analysis(payload)
+    except ScanCapacityError as exc:
+        raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": "30"}) from exc
     except (ValueError, LiveSatelliteProcessingError, RuntimeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return storage_service.save_analysis(analysis)

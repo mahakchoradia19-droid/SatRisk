@@ -17,7 +17,9 @@ from app.pipeline.raster_math import (
     mask_ratio,
 )
 from app.pipeline.raster_vectorize import mask_to_geojson_features_with_rasterio
+from app.config.settings import get_settings
 from app.pipeline.risk import calculate_risk_score
+from app.pipeline.scan_gate import scan_gate
 from app.rag.simple_rag import explain_risk
 from app.satellite.scene_planner import choose_lowest_cloud_scene, make_scene_search_plan
 from app.satellite.stac_client import search_stac_items
@@ -26,12 +28,18 @@ from app.utils.geo import feature_collection, validate_polygon
 
 
 def run_live_sentinel2_analysis(payload: dict[str, Any]) -> dict[str, Any]:
+    wait = payload.get("scan_wait_seconds")
+    with scan_gate.slot(None if wait is None else float(wait)):
+        return _run_live_sentinel2(payload)
+
+
+def _run_live_sentinel2(payload: dict[str, Any]) -> dict[str, Any]:
     aoi = validate_polygon(payload["aoi"])
     asset_id = str(payload.get("asset_id") or "live-sentinel2-asset")
     asset_name = str(payload.get("asset_name") or "Live Sentinel-2 Asset")
     event_date = date.fromisoformat(payload.get("event_date", "2024-07-15"))
     water_threshold = float(payload.get("water_threshold", 0.2))
-    max_size = int(payload.get("max_size", 512))
+    max_size = min(int(payload.get("max_size", 512)), get_settings().raster_window_max_size)
 
     plans = make_scene_search_plan(
         aoi=aoi,
@@ -135,12 +143,18 @@ def run_live_sentinel2_analysis(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def run_live_sentinel1_analysis(payload: dict[str, Any]) -> dict[str, Any]:
+    wait = payload.get("scan_wait_seconds")
+    with scan_gate.slot(None if wait is None else float(wait)):
+        return _run_live_sentinel1(payload)
+
+
+def _run_live_sentinel1(payload: dict[str, Any]) -> dict[str, Any]:
     aoi = validate_polygon(payload["aoi"])
     asset_id = str(payload.get("asset_id") or "live-sentinel1-asset")
     asset_name = str(payload.get("asset_name") or "Live Sentinel-1 Asset")
     event_date = date.fromisoformat(payload.get("event_date", "2024-07-15"))
     backscatter_threshold_db = float(payload.get("backscatter_threshold_db", -14.0))
-    max_size = int(payload.get("max_size", 512))
+    max_size = min(int(payload.get("max_size", 512)), get_settings().raster_window_max_size)
     polarization = str(payload.get("polarization", "vv")).lower()
 
     plans = make_scene_search_plan(

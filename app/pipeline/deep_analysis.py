@@ -12,6 +12,7 @@ from app.analytics.flood_frequency import (
     render_occurrence_heatmap,
 )
 from app.analytics.terrain import analyze_terrain, terrain_for_response
+from app.config.settings import get_settings
 from app.imagery.indices import (
     SceneIndices,
     compute_scene_indices,
@@ -26,6 +27,7 @@ from app.pipeline.live_satellite import LiveSatelliteProcessingError
 from app.pipeline.raster_math import clean_binary_mask, keep_components_at_least
 from app.pipeline.raster_vectorize import mask_to_geojson_features_with_rasterio
 from app.pipeline.risk import calculate_risk_score
+from app.pipeline.scan_gate import scan_gate
 from app.rag.simple_rag import explain_risk
 from app.satellite.planetary_computer import sign_stac_item_if_possible
 from app.satellite.scene_planner import make_scene_search_plan
@@ -43,13 +45,27 @@ def run_deep_live_analysis(payload: dict[str, Any]) -> dict[str, Any]:
     5. Score risk from the real change metrics.
     6. Attach the actual true-color satellite images (before, after, after + flood overlay).
     7. Optionally sample the archive back to 2015 for index trends and anomaly flags.
+
+    Concurrency: acquires a global scan slot before touching any raster data, so
+    inline requests, background jobs, portfolio batches, and the monitoring
+    scheduler share one memory budget. `scan_wait_seconds` in the payload bounds
+    the wait (inline API calls); without it the scan queues until a slot frees.
     """
+    wait = payload.get("scan_wait_seconds")
+    with scan_gate.slot(None if wait is None else float(wait)):
+        return _run_deep_analysis(payload)
+
+
+def _run_deep_analysis(payload: dict[str, Any]) -> dict[str, Any]:
     aoi = validate_polygon(payload["aoi"])
     asset_id = str(payload.get("asset_id") or "deep-analysis-asset")
     asset_name = str(payload.get("asset_name") or "Deep Analysis Asset")
     event_date = date.fromisoformat(payload.get("event_date", "2024-07-15"))
-    max_size = int(payload.get("max_size", 256))
-    image_size = int(payload.get("image_size", 512))
+    # Clamp client-supplied sizes to the configured ceiling: max_size**2 floats is
+    # the working-array footprint per band, and requests must not set the budget.
+    size_ceiling = get_settings().raster_window_max_size
+    max_size = min(int(payload.get("max_size", 256)), size_ceiling)
+    image_size = min(int(payload.get("image_size", 512)), max(size_ceiling, 512))
     minimum_flood_pixels = int(payload.get("minimum_flood_pixels", 8))
     include_images = bool(payload.get("include_images", True))
     include_history = bool(payload.get("include_history", True))

@@ -273,6 +273,35 @@ real Sentinel imagery instead of the demo rasters. Live batch scans skip per-ass
 history to keep snapshots lean and are best run with `{"background": true}` — a deep analysis
 takes tens of seconds per asset.
 
+## Memory & capacity guardrails
+
+Deep scans stream real satellite data, and the server is designed so that no
+combination of requests can OOM it:
+
+- **Windowed, decimated raster reads** — every band is read as a windowed COG
+  request decimated to at most `RASTER_WINDOW_MAX_SIZE`² pixels (client-supplied
+  sizes are clamped). A full deep scan's working arrays stay in the tens of MB.
+- **Bounded GDAL cache** — GDAL's block cache defaults to 5% of system RAM; the
+  app caps it at `GDAL_CACHE_MAX_MB` (128 MB) before the first raster open.
+- **A global scan gate** — at most `MAX_CONCURRENT_HEAVY_SCANS` raster scans run
+  at once across *all* entry points (inline API calls, background jobs,
+  portfolio batches, the monitoring scheduler). Inline callers that can't get a
+  slot within `INLINE_SCAN_WAIT_SECONDS` receive HTTP 429 with guidance to
+  resubmit as `{"background": true}`.
+- **Job queue backpressure & retention** — submits beyond `MAX_QUEUED_JOBS` are
+  rejected with 429 instead of piling up, and only the newest
+  `MAX_RETAINED_JOB_RESULTS` completed results (which embed satellite images)
+  are kept in memory; older ones are evicted, oldest records dropped.
+- **Optional external workers (Celery)** — set `CELERY_BROKER_URL` (e.g. Redis)
+  and run `celery -A app.jobs.celery_worker worker --concurrency=2`: registered
+  job types (`analysis:deep`, `portfolio:analyze`) then execute in separate
+  worker processes and never touch the API process's memory. Without a broker,
+  everything falls back to the built-in bounded thread executor, so the
+  no-install demo still works.
+
+Live capacity is visible at `GET /api/monitoring/status` under `capacity`
+(active scans, queue depth, backend in use).
+
 ## Main API endpoints
 
 - `GET /health`

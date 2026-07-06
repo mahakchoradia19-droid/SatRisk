@@ -6,3 +6,8 @@ qdrant-client>=1.18,<1.19
 
 # Runtime niceties.
 orjson>=3.10.0
+
+# External job workers: set CELERY_BROKER_URL (e.g. redis://localhost:6379/0)
+# and run `celery -A app.jobs.celery_worker worker --concurrency=2` so heavy
+# raster scans run outside the API process entirely.
+celery[redis]>=5.4.0

@@ -16,7 +16,9 @@ from app.pipeline.live_analysis import run_live_sentinel1_analysis, run_live_sen
 from app.pipeline.live_satellite import LiveSatelliteProcessingError
 from app.pipeline.live_satellite import describe_live_processing_requirements
 from app.pipeline.metrics import compare_binary_masks, metrics_to_dict
-from app.jobs.manager import job_manager, job_to_dict
+from app.config.settings import get_settings
+from app.jobs.manager import JobQueueFullError, job_manager, job_to_dict
+from app.pipeline.scan_gate import ScanCapacityError
 from app.qgis.pyqgis_bridge import pyqgis_status_dict
 from app.satellite.planetary_computer import planetary_computer_status
 from app.satellite.data_sources import data_source_summary
@@ -199,8 +201,11 @@ def analyze_live(
     x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
 ) -> dict[str, Any]:
     _require_key(x_api_key)
+    payload.setdefault("scan_wait_seconds", get_settings().inline_scan_wait_seconds)
     try:
         analysis = run_live_sentinel2_analysis(payload)
+    except ScanCapacityError as exc:
+        raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": "30"}) from exc
     except (ValueError, LiveSatelliteProcessingError, RuntimeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -213,8 +218,11 @@ def analyze_live_sar(
     x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
 ) -> dict[str, Any]:
     _require_key(x_api_key)
+    payload.setdefault("scan_wait_seconds", get_settings().inline_scan_wait_seconds)
     try:
         analysis = run_live_sentinel1_analysis(payload)
+    except ScanCapacityError as exc:
+        raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": "30"}) from exc
     except (ValueError, LiveSatelliteProcessingError, RuntimeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -230,12 +238,15 @@ def submit_analysis_job(
     analysis_type = payload.get("analysis_type", "demo")
     request_payload = payload.get("request") or payload
     analysis_func = _analysis_function(analysis_type)
-    job = job_manager.submit(
-        job_type=f"analysis:{analysis_type}",
-        payload=request_payload,
-        func=analysis_func,
-        on_success=storage_service.save_analysis,
-    )
+    try:
+        job = job_manager.submit(
+            job_type=f"analysis:{analysis_type}",
+            payload=request_payload,
+            func=analysis_func,
+            on_success=storage_service.save_analysis,
+        )
+    except JobQueueFullError as exc:
+        raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": "60"}) from exc
     return job_to_dict(job, include_result=False)
 
 

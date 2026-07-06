@@ -1,12 +1,20 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 
+from app.config.settings import get_settings
 from app.pipeline.raster_math import normalized_difference
 from app.utils.geo import GeoJsonPolygon, bbox_from_polygon
+
+# Cap GDAL's raster block cache before the first rasterio open. GDAL defaults to
+# 5% of total RAM; with several scan threads decompressing JP2000 tiles that is
+# the largest hidden memory consumer in the whole pipeline. Value is in MB.
+# An explicit GDAL_CACHEMAX in the environment wins.
+os.environ.setdefault("GDAL_CACHEMAX", str(get_settings().gdal_cache_max_mb))
 
 GREEN_ASSET_KEYS = ("green", "B03", "B3", "SR_B3")
 NIR_ASSET_KEYS = ("nir", "nir08", "B08", "B8", "SR_B5")
