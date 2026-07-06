@@ -34,7 +34,37 @@ from app.satellite.scene_planner import make_scene_search_plan, scene_plan_to_di
 from app.satellite.stac_client import search_stac_items, summarize_stac_items
 from app.utils.geo import bbox_from_polygon
 
+# Platform tier: the dashboard's whole workflow (portfolios, scans, monitoring,
+# alerts, jobs, reports) is pure Python — the same services the FastAPI app
+# uses, imported directly so the no-install server supports the full UI.
+from app.jobs.manager import JobQueueFullError, job_manager, job_to_dict
+from app.monitoring.alerts import alert_store
+from app.monitoring.scheduler import monitoring_scheduler
+from app.portfolio.models import (
+    PortfolioValidationError,
+    new_portfolio,
+    parse_portfolio_csv,
+    parse_portfolio_geojson,
+)
+from app.portfolio.service import run_portfolio_analysis
+from app.portfolio.store import portfolio_store
+from app.reports.html_report import (
+    build_asset_report_html,
+    build_portfolio_report_html,
+    save_report_html,
+    save_report_text,
+)
+from app.reports.narrative import build_narrative_report
+from app.storage.service import storage_service
+
 STATIC_DIR = ROOT / "app" / "static"
+
+
+class DemoApiError(Exception):
+    def __init__(self, detail: str, status: int = 400):
+        super().__init__(detail)
+        self.detail = detail
+        self.status = status
 
 
 class DemoHandler(BaseHTTPRequestHandler):
@@ -55,9 +85,17 @@ class DemoHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self) -> None:
-        path = urlparse(self.path).path
+        parsed = urlparse(self.path)
+        path = parsed.path
+        query = dict(
+            part.split("=", 1) if "=" in part else (part, "")
+            for part in parsed.query.split("&")
+            if part
+        )
         if path == "/health":
-            self._send_json({"status": "ok", "server": "no-install demo server"})
+            self._send_json(
+                {"status": "ok", "server": "no-install demo server", "auth": {"api_key_required": False}}
+            )
             return
         if path == "/api/demo-request":
             self._send_json(demo_request_payload())
@@ -77,6 +115,17 @@ class DemoHandler(BaseHTTPRequestHandler):
         if path == "/api/copernicus/status":
             self._send_json(copernicus_status())
             return
+        try:
+            handled = self._platform_get(path, query)
+        except DemoApiError as exc:
+            self._send_json({"detail": exc.detail}, status=exc.status)
+            return
+        except Exception as exc:  # noqa: BLE001 - demo server returns readable errors.
+            self._send_json({"detail": str(exc)}, status=400)
+            return
+        if handled is not None:
+            self._send_json(handled)
+            return
         if path in {"/", "/index.html"}:
             self._send_file(STATIC_DIR / "index.html", "text/html")
             return
@@ -85,6 +134,143 @@ class DemoHandler(BaseHTTPRequestHandler):
             return
         if path == "/static/app.js":
             self._send_file(STATIC_DIR / "app.js", "application/javascript")
+            return
+        self._send_json({"detail": "Not found"}, status=404)
+
+    # ---------------------------------------------------------- platform tier
+
+    def _platform_get(self, path: str, query: dict[str, str]):
+        """Dashboard read endpoints. Returns None when the path is not ours."""
+        if path == "/api/portfolios":
+            return [p.to_dict(include_assets=False) for p in portfolio_store.list()]
+        if path == "/api/monitoring/status":
+            status = monitoring_scheduler.status()
+            status["capacity"] = job_manager.stats()
+            return status
+        if path == "/api/alerts":
+            unack = query.get("unacknowledged_only", "false").lower() == "true"
+            return alert_store.list(
+                include_acknowledged=not unack, limit=int(query.get("limit", "100"))
+            )
+        if path == "/api/jobs":
+            return [job_to_dict(job, include_result=False) for job in job_manager.list()]
+        if path.startswith("/api/jobs/"):
+            job = job_manager.get(path.rsplit("/", 1)[1])
+            if job is None:
+                raise DemoApiError("Job not found.", 404)
+            return job_to_dict(job)
+        if path.startswith("/api/portfolios/") and path.endswith("/snapshot"):
+            portfolio_id = path.split("/")[3]
+            snapshot = portfolio_store.latest_snapshot(portfolio_id)
+            if not snapshot:
+                raise DemoApiError("No analysis snapshot yet. Run a scan first.", 404)
+            return snapshot
+        if path.startswith("/api/portfolios/") and path.count("/") == 3:
+            portfolio = portfolio_store.get(path.rsplit("/", 1)[1])
+            if portfolio is None:
+                raise DemoApiError("Portfolio not found.", 404)
+            return portfolio.to_dict(include_assets=True)
+        return None
+
+    def _platform_post(self, path: str, payload: dict):
+        """Dashboard write endpoints. Returns None when the path is not ours."""
+        if path == "/api/portfolios":
+            name = str(payload.get("name") or "").strip()
+            if not name:
+                raise DemoApiError("Send a portfolio name.")
+            try:
+                if payload.get("csv"):
+                    assets = parse_portfolio_csv(str(payload["csv"]))
+                elif payload.get("geojson"):
+                    assets = parse_portfolio_geojson(payload["geojson"])
+                else:
+                    raise PortfolioValidationError("Send assets as 'csv' or 'geojson'.")
+            except PortfolioValidationError as exc:
+                raise DemoApiError(str(exc)) from exc
+            portfolio = new_portfolio(
+                name=name,
+                org_id="default",
+                assets=assets,
+                analysis_mode=str(payload.get("analysis_mode", "demo")),
+            )
+            portfolio_store.save(portfolio)
+            return portfolio.to_dict(include_assets=False)
+        if path.startswith("/api/portfolios/") and path.endswith("/scan"):
+            portfolio = self._require_portfolio(path.split("/")[3])
+            return monitoring_scheduler.scan_portfolio(portfolio)
+        if path.startswith("/api/portfolios/") and path.endswith("/analyze"):
+            portfolio = self._require_portfolio(path.split("/")[3])
+            return run_portfolio_analysis(portfolio)
+        if path.startswith("/api/portfolios/") and path.endswith("/monitoring"):
+            portfolio = self._require_portfolio(path.split("/")[3])
+            portfolio.monitoring_enabled = bool(payload.get("enabled", True))
+            portfolio_store.save(portfolio)
+            if portfolio.monitoring_enabled:
+                monitoring_scheduler.start()
+            return portfolio.to_dict(include_assets=False)
+        if path.startswith("/api/alerts/") and path.endswith("/ack"):
+            alert = alert_store.acknowledge(path.split("/")[3])
+            if alert is None:
+                raise DemoApiError("Alert not found.", 404)
+            return alert
+        if path == "/api/analyze/deep":
+            from app.pipeline.deep_analysis import run_deep_live_analysis
+
+            if "aoi" not in payload:
+                raise DemoApiError("Send an AOI polygon.")
+            if payload.get("background"):
+                try:
+                    job = job_manager.submit(
+                        job_type="analysis:deep",
+                        payload=payload,
+                        func=run_deep_live_analysis,
+                        on_success=storage_service.save_analysis,
+                    )
+                except JobQueueFullError as exc:
+                    raise DemoApiError(str(exc), 429) from exc
+                return job_to_dict(job, include_result=False)
+            return storage_service.save_analysis(run_deep_live_analysis(payload))
+        if path == "/api/reports/asset":
+            asset_id = payload.get("asset_id")
+            analysis = storage_service.get_by_asset_id(str(asset_id)) if asset_id else None
+            if not analysis:
+                raise DemoApiError("No stored analysis for this asset_id. Run an analysis first.", 404)
+            html_text = build_asset_report_html(analysis)
+            report_path = save_report_html(html_text, f"{asset_id}_risk_report")
+            return {"message": "Asset HTML report created.", "file_path": str(report_path), "html": html_text}
+        if path == "/api/reports/narrative":
+            asset_id = payload.get("asset_id")
+            analysis = storage_service.get_by_asset_id(str(asset_id)) if asset_id else None
+            if not analysis:
+                raise DemoApiError("No stored analysis for this asset_id. Run an analysis first.", 404)
+            report = build_narrative_report(analysis)
+            report_path = save_report_text(report["report_markdown"], f"{asset_id}_narrative_report")
+            return {"message": "Narrative report created.", "file_path": str(report_path), **report}
+        if path.startswith("/api/reports/portfolio/"):
+            portfolio_id = path.rsplit("/", 1)[1]
+            portfolio = self._require_portfolio(portfolio_id)
+            snapshot = portfolio_store.latest_snapshot(portfolio_id)
+            if not snapshot:
+                snapshot = run_portfolio_analysis(portfolio)
+            html_text = build_portfolio_report_html(portfolio.to_dict(include_assets=False), snapshot)
+            report_path = save_report_html(html_text, f"{portfolio_id}_portfolio_report")
+            return {"message": "Portfolio HTML report created.", "file_path": str(report_path), "html": html_text}
+        return None
+
+    @staticmethod
+    def _require_portfolio(portfolio_id: str):
+        portfolio = portfolio_store.get(portfolio_id)
+        if portfolio is None:
+            raise DemoApiError("Portfolio not found.", 404)
+        return portfolio
+
+    def do_DELETE(self) -> None:
+        path = urlparse(self.path).path
+        if path.startswith("/api/portfolios/") and path.count("/") == 3:
+            if portfolio_store.delete(path.rsplit("/", 1)[1]):
+                self._send_json({"message": "Portfolio deleted."})
+            else:
+                self._send_json({"detail": "Portfolio not found."}, status=404)
             return
         self._send_json({"detail": "Not found"}, status=404)
 
@@ -104,14 +290,17 @@ class DemoHandler(BaseHTTPRequestHandler):
             "/api/copernicus/products/search",
             "/api/copernicus/products/download",
         }
-        if path not in allowed_paths:
-            self._send_json({"detail": "Not found"}, status=404)
-            return
-
         content_length = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(content_length)
         try:
             payload = json.loads(body.decode("utf-8")) if body else demo_request_payload()
+            if path not in allowed_paths:
+                handled = self._platform_post(path, payload if isinstance(payload, dict) else {})
+                if handled is not None:
+                    self._send_json(handled)
+                    return
+                self._send_json({"detail": "Not found"}, status=404)
+                return
             if path == "/api/analyze":
                 self._send_json(run_asset_risk_analysis(payload))
                 return
@@ -227,6 +416,8 @@ class DemoHandler(BaseHTTPRequestHandler):
                     {"message": "Copernicus product downloaded.", "file_path": str(path)}
                 )
                 return
+        except DemoApiError as exc:
+            self._send_json({"detail": exc.detail}, status=exc.status)
         except CopernicusError as exc:
             self._send_json({"detail": str(exc)}, status=400)
         except Exception as exc:  # noqa: BLE001 - demo server should return readable errors.

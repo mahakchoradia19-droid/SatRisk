@@ -22,7 +22,12 @@ from app.imagery.indices import (
 )
 from app.imagery.timeseries import build_history_timeseries
 from app.imagery.truecolor import _resize_nearest
-from app.imagery.truecolor import overlay_mask_on_rgb, read_truecolor_rgb, rgb_to_png_data_uri
+from app.imagery.truecolor import (
+    draw_asset_marker,
+    overlay_mask_on_rgb,
+    read_truecolor_rgb,
+    rgb_to_png_data_uri,
+)
 from app.pipeline.live_satellite import LiveSatelliteProcessingError
 from app.pipeline.raster_math import clean_binary_mask, keep_components_at_least
 from app.pipeline.raster_vectorize import mask_to_geojson_features_with_rasterio
@@ -488,18 +493,24 @@ def _build_imagery(
         after_rgb = read_truecolor_rgb(after_item, aoi=aoi, max_size=image_size)
         overlay_rgb = overlay_mask_on_rgb(after_rgb, new_water)
         imagery = {
-            "before_image": rgb_to_png_data_uri(before_rgb),
-            "after_image": rgb_to_png_data_uri(after_rgb),
-            "after_image_flood_overlay": rgb_to_png_data_uri(overlay_rgb),
+            "before_image": rgb_to_png_data_uri(draw_asset_marker(before_rgb)),
+            "after_image": rgb_to_png_data_uri(draw_asset_marker(after_rgb)),
+            "after_image_flood_overlay": rgb_to_png_data_uri(draw_asset_marker(overlay_rgb)),
             "before_scene_id": before_item.get("id"),
             "after_scene_id": after_item.get("id"),
             "note": "True-color Sentinel-2 pixels of this exact location; red tint marks detected new water.",
+            "legend": [
+                {"marking": "Yellow crosshair", "meaning": "The asset's exact location at the centre of the analysed area."},
+                {"marking": "Red tint (flood overlay image)", "meaning": "New water: pixels wet in the after scene that were dry before, excluding permanent water."},
+                {"marking": "Deep blue (occurrence map)", "meaning": "Permanent water — sea, rivers, lakes; wet in three-quarters or more of all observations. Not flooding."},
+                {"marking": "Yellow → orange → red ramp (occurrence map)", "meaning": "Flood-prone land, coloured by how often it has been observed under water across the archive — yellow is rare, red is frequent."},
+            ],
         }
         occurrence = (frequency or {}).get("occurrence_map")
         permanent = (frequency or {}).get("permanent_water_mask")
         if occurrence is not None and permanent is not None:
             heatmap = render_occurrence_heatmap(occurrence, permanent, base_rgb=after_rgb)
-            imagery["water_occurrence_heatmap"] = rgb_to_png_data_uri(heatmap)
+            imagery["water_occurrence_heatmap"] = rgb_to_png_data_uri(draw_asset_marker(heatmap))
         return imagery
     except LiveSatelliteProcessingError as exc:
         return {"error": str(exc)}

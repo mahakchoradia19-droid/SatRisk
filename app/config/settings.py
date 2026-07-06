@@ -29,6 +29,13 @@ class AppSettings:
     celery_result_backend: str | None
     gemini_api_key: str | None
     gemini_model: str
+    anthropic_api_key: str | None
+    anthropic_model: str
+    openai_api_key: str | None
+    openai_model: str
+    perplexity_api_key: str | None
+    perplexity_model: str
+    narrative_provider: str | None
     monitor_interval_seconds: int
     monitor_score_delta: int
     alert_webhook_url: str | None
@@ -59,6 +66,13 @@ def get_settings() -> AppSettings:
         celery_result_backend=_none_if_blank(os.getenv("CELERY_RESULT_BACKEND")),
         gemini_api_key=_none_if_blank(os.getenv("GEMINI_API_KEY")),
         gemini_model=os.getenv("GEMINI_MODEL", "gemini-2.0-flash"),
+        anthropic_api_key=_none_if_blank(os.getenv("ANTHROPIC_API_KEY")),
+        anthropic_model=os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5"),
+        openai_api_key=_none_if_blank(os.getenv("OPENAI_API_KEY")),
+        openai_model=os.getenv("OPENAI_MODEL", "gpt-4o"),
+        perplexity_api_key=_none_if_blank(os.getenv("PERPLEXITY_API_KEY")),
+        perplexity_model=os.getenv("PERPLEXITY_MODEL", "sonar-pro"),
+        narrative_provider=_none_if_blank(os.getenv("NARRATIVE_PROVIDER")),
         monitor_interval_seconds=int(os.getenv("MONITOR_INTERVAL_SECONDS", "21600")),
         monitor_score_delta=int(os.getenv("MONITOR_SCORE_DELTA", "10")),
         alert_webhook_url=_none_if_blank(os.getenv("ALERT_WEBHOOK_URL")),

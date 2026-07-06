@@ -43,26 +43,48 @@ REPORT_SECTIONS = [
 
 
 def build_narrative_report(analysis: dict[str, Any]) -> dict[str, Any]:
-    """Write the narrative report, preferring Gemini, falling back locally."""
+    """Write the narrative report using the best configured provider.
+
+    Provider ladder, best first: Anthropic Claude and OpenAI (paid keys,
+    excellent wording), Perplexity (paid), Gemini (a free key is enough for a
+    decent report — the "mock" tier), and finally the offline composer, which
+    can never fail. NARRATIVE_PROVIDER pins a specific rung of the ladder.
+    """
     brief = analysis_brief(analysis)
+    prompt = _narrative_prompt(brief)
     settings = get_settings()
-    if settings.gemini_api_key:
+
+    ladder: list[tuple[str, Any, str | None, str]] = [
+        ("anthropic", _generate_with_anthropic, settings.anthropic_api_key, settings.anthropic_model),
+        ("openai", _generate_with_openai, settings.openai_api_key, settings.openai_model),
+        ("perplexity", _generate_with_perplexity, settings.perplexity_api_key, settings.perplexity_model),
+        ("gemini", _generate_with_gemini, settings.gemini_api_key, settings.gemini_model),
+    ]
+    if settings.narrative_provider:
+        ladder = [rung for rung in ladder if rung[0] == settings.narrative_provider.lower()]
+
+    for provider, generate, api_key, model in ladder:
+        if not api_key:
+            continue
         try:
-            text = _generate_with_gemini(
-                _narrative_prompt(brief), settings.gemini_api_key, settings.gemini_model
-            )
+            text = generate(prompt, api_key, model)
             if text and len(text.split()) >= 600:
-                return _package(text, f"gemini:{settings.gemini_model}")
-        except (urllib.error.URLError, KeyError, ValueError, TimeoutError):
-            pass  # fall through to the local composer — the report must never fail
-    return _package(_compose_local_narrative(brief), "local-composer")
+                return _package(text, f"{provider}:{model}", _tier_for(provider))
+        except (urllib.error.URLError, urllib.error.HTTPError, KeyError, ValueError, TimeoutError):
+            continue  # try the next rung — the report must never fail
+    return _package(_compose_local_narrative(brief), "local-composer", "offline")
 
 
-def _package(text: str, generator: str) -> dict[str, Any]:
+def _tier_for(provider: str) -> str:
+    return {"anthropic": "premium", "openai": "premium", "perplexity": "premium", "gemini": "free"}[provider]
+
+
+def _package(text: str, generator: str, quality_tier: str) -> dict[str, Any]:
     return {
         "report_markdown": text,
         "word_count": len(text.split()),
         "generator": generator,
+        "quality_tier": quality_tier,
     }
 
 
@@ -75,7 +97,13 @@ def analysis_brief(analysis: dict[str, Any]) -> dict[str, Any]:
     financial = analysis.get("financial", {}) or {}
     metrics = analysis.get("metrics", {}) or {}
     scenes = analysis.get("scenes", {}) or {}
+    imagery = analysis.get("imagery", {}) or {}
     return {
+        "imagery_legend": imagery.get("legend"),
+        "imagery_scenes": {
+            "before_scene_id": imagery.get("before_scene_id"),
+            "after_scene_id": imagery.get("after_scene_id"),
+        },
         "asset_id": asset.get("asset_id"),
         "asset_name": asset.get("asset_name"),
         "asset_category": financial.get("asset_category") or analysis.get("asset_category"),
@@ -146,6 +174,59 @@ def _narrative_prompt(brief: dict[str, Any]) -> str:
         "Evidence JSON:\n"
         f"{json.dumps(brief, indent=2, default=str)}\n"
     )
+
+
+def _post_json(url: str, body: dict[str, Any], headers: dict[str, str], timeout: int = 120) -> dict[str, Any]:
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json", **headers},
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def _generate_with_anthropic(prompt: str, api_key: str, model: str) -> str:
+    payload = _post_json(
+        "https://api.anthropic.com/v1/messages",
+        {
+            "model": model,
+            "max_tokens": 8192,
+            "messages": [{"role": "user", "content": prompt}],
+        },
+        {"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+    )
+    return "\n".join(
+        block.get("text", "") for block in payload["content"] if block.get("type") == "text"
+    ).strip()
+
+
+def _generate_with_openai(prompt: str, api_key: str, model: str) -> str:
+    payload = _post_json(
+        "https://api.openai.com/v1/chat/completions",
+        {
+            "model": model,
+            "max_tokens": 8192,
+            "temperature": 0.4,
+            "messages": [{"role": "user", "content": prompt}],
+        },
+        {"Authorization": f"Bearer {api_key}"},
+    )
+    return str(payload["choices"][0]["message"]["content"]).strip()
+
+
+def _generate_with_perplexity(prompt: str, api_key: str, model: str) -> str:
+    payload = _post_json(
+        "https://api.perplexity.ai/chat/completions",
+        {
+            "model": model,
+            "temperature": 0.4,
+            "messages": [{"role": "user", "content": prompt}],
+        },
+        {"Authorization": f"Bearer {api_key}"},
+    )
+    return str(payload["choices"][0]["message"]["content"]).strip()
 
 
 def _generate_with_gemini(prompt: str, api_key: str, model: str, timeout: int = 90) -> str:
@@ -418,6 +499,15 @@ def _compose_local_narrative(brief: dict[str, Any]) -> str:
                 "No significant new water was detected between the two scenes: the event window "
                 "itself was quiet. "
             )
+    if brief.get("imagery_legend"):
+        event_text += (
+            "The report's satellite images carry standard markings: a yellow crosshair pins the "
+            "asset's exact location at the centre of the analysed area; a red tint on the flood "
+            "overlay marks new water — pixels wet after the event that were dry before, with "
+            "permanent water excluded; on the water-occurrence map, deep blue is permanent water "
+            "(the sea being the sea, not a flood) and the yellow-to-red ramp grades flood-prone "
+            "land by how often the archive has actually seen it under water. "
+        )
     event_text += (
         "A quiet window is deliberately *not* allowed to overrule the historical record: a site "
         "that has flooded repeatedly does not become low-risk because two particular photographs "

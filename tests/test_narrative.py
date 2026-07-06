@@ -67,7 +67,7 @@ class AnalysisBriefTests(unittest.TestCase):
         brief = analysis_brief(analysis)
         self.assertEqual(brief["risk_level"], "high")
         self.assertEqual(brief["flood_history"]["empirical_annual_flood_probability"], 0.7)
-        self.assertNotIn("imagery", str(brief))
+        self.assertNotIn("base64", str(brief))  # image payloads never reach the prompt
 
     def test_prompt_contains_rules_sections_and_evidence(self) -> None:
         prompt = _narrative_prompt(analysis_brief(_full_analysis()))
@@ -112,8 +112,38 @@ class BuildNarrativeTests(unittest.TestCase):
     def test_without_api_key_uses_local_composer(self) -> None:
         report = build_narrative_report(_full_analysis())
         self.assertEqual(report["generator"], "local-composer")
+        self.assertEqual(report["quality_tier"], "offline")
         self.assertGreaterEqual(report["word_count"], 1500)
         self.assertTrue(report["report_markdown"].startswith("# Flood risk narrative report"))
+
+    def test_legend_is_explained_in_the_writeup(self) -> None:
+        analysis = _full_analysis()
+        analysis["imagery"] = {
+            "legend": [{"marking": "Yellow crosshair", "meaning": "asset location"}],
+            "before_scene_id": "S2A_X",
+            "after_scene_id": "S2B_Y",
+        }
+        report = build_narrative_report(analysis)
+        text = report["report_markdown"]
+        self.assertIn("yellow crosshair", text.lower())
+        self.assertIn("permanent water", text.lower())
+
+
+class AssetMarkerTests(unittest.TestCase):
+    def test_marker_draws_crosshair_without_touching_center(self) -> None:
+        import numpy as np
+
+        from app.imagery.truecolor import draw_asset_marker
+
+        rgb = np.zeros((120, 120, 3), dtype=np.uint8)
+        marked = draw_asset_marker(rgb)
+        self.assertFalse((marked == rgb).all())  # something was drawn
+        center = marked[60, 60]
+        self.assertTrue((center == 0).all())  # the asset's own pixel stays visible
+        # Bright core pixels exist above the gap on the vertical arm.
+        self.assertTrue((marked[65:68, 60] != 0).any())
+        # Original image is untouched (copy semantics).
+        self.assertTrue((rgb == 0).all())
 
 
 if __name__ == "__main__":

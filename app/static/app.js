@@ -491,10 +491,18 @@ function renderDeep(analysis) {
     ["after_image_flood_overlay", "After — new water in red"],
     ["water_occurrence_heatmap", "Water occurrence — permanent (blue), flood-prone (yellow→red)"],
   ];
-  $("dp-images").innerHTML = images
+  const imageFigures = images
     .filter(([key]) => imagery[key])
     .map(([key, label]) => `<figure><img src="${imagery[key]}" alt="${esc(label)}" /><figcaption>${esc(label)}</figcaption></figure>`)
-    .join("") || `<p class="hint">${esc(imagery.error || "No imagery returned.")}</p>`;
+    .join("");
+  const legendHtml = (imagery.legend || []).length
+    ? `<div class="img-legend"><strong>What the markings mean</strong>` +
+      imagery.legend.map((item) => `<div><span class="legend-key">${esc(item.marking)}</span> — ${esc(item.meaning)}</div>`).join("") +
+      `</div>`
+    : "";
+  $("dp-images").innerHTML = imageFigures
+    ? imageFigures + legendHtml
+    : `<p class="hint">${esc(imagery.error || "No imagery returned.")}</p>`;
 
   const frequency = analysis.flood_frequency || {};
   const floodYears = frequency.flood_years || [];

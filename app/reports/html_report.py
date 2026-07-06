@@ -278,7 +278,18 @@ def _imagery_section(imagery: dict[str, Any]) -> str:
             )
     note = imagery.get("note")
     note_html = f'<p class="subtitle">{html.escape(str(note))}</p>' if note else ""
-    return f'<h2>Satellite imagery of this location</h2>{note_html}<div class="sat-row">{"".join(panels)}</div>'
+    legend_html = ""
+    if imagery.get("legend"):
+        rows = "".join(
+            f"<li><strong>{html.escape(str(item.get('marking', '')))}</strong> — "
+            f"{html.escape(str(item.get('meaning', '')))}</li>"
+            for item in imagery["legend"]
+        )
+        legend_html = f"<h3>What the markings mean</h3><ul>{rows}</ul>"
+    return (
+        f'<h2>Satellite imagery of this location</h2>{note_html}'
+        f'<div class="sat-row">{"".join(panels)}</div>{legend_html}'
+    )
 
 
 def _history_section(history: dict[str, Any]) -> str:

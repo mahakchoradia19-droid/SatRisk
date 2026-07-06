@@ -76,6 +76,32 @@ def overlay_mask_on_rgb(
     return result.astype(np.uint8)
 
 
+def draw_asset_marker(rgb: np.ndarray, color: tuple[int, int, int] = (255, 235, 59)) -> np.ndarray:
+    """Draw a crosshair at the image centre marking the asset's location.
+
+    Deep-analysis AOIs are buffered boxes around the asset point, so the asset
+    sits at the exact centre of every rendered window. The marker is a gapped
+    crosshair with a dark outline so it stays visible over water, land, and the
+    flood overlay alike, without hiding the pixels underneath the asset itself.
+    """
+    result = rgb.copy()
+    rows, cols = result.shape[:2]
+    center_row, center_col = rows // 2, cols // 2
+    arm = max(6, min(rows, cols) // 12)  # arm length scales with image size
+    gap = max(2, arm // 3)  # keep the asset's own pixels unobscured
+    thickness = max(1, min(rows, cols) // 170)
+
+    for offset_low, offset_high in ((gap, arm), (-arm, -gap)):
+        lo, hi = center_row + offset_low, center_row + offset_high
+        # Dark outline first, bright core on top, for contrast on any background.
+        result[lo:hi, center_col - thickness - 1 : center_col + thickness + 2] = (33, 33, 33)
+        result[lo:hi, center_col - thickness : center_col + thickness + 1] = color
+        lo, hi = center_col + offset_low, center_col + offset_high
+        result[center_row - thickness - 1 : center_row + thickness + 2, lo:hi] = (33, 33, 33)
+        result[center_row - thickness : center_row + thickness + 1, lo:hi] = color
+    return result
+
+
 def rgb_to_png_data_uri(rgb: np.ndarray) -> str:
     """Encode an RGB array as a base64 PNG data URI for direct embedding in HTML reports."""
     try:
