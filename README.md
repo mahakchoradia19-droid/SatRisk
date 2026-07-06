@@ -1,244 +1,195 @@
 # GeoRisk Copilot
 
-This project is a satellite based risk-intelligence system for flood, built-up change, vegetation stress, and asset exposure.
+**Satellite flood-risk intelligence for the people who carry the risk.**
 
-In simple words:
+Before a bank lends against a warehouse, an insurer prices a policy, or a
+logistics company signs a ten-year lease, one question matters more than any
+map: *does this specific piece of ground actually flood?* GeoRisk Copilot
+answers it empirically — by looking at a decade of real satellite observations
+of the exact site — and translates what it sees into risk scores, expected
+losses, and written reports a committee can act on.
 
-- I give the system a location or a boundary on the map.
-- It looks at satellite-like water, elevation, road, built-up, rainfall, and vegetation signals.
-- It finds areas that look newly flooded, newly built-up, stressed, or exposed.
-- It converts those risky pixels into map polygons.
-- It gives a risk score for the asset.
-- It explains the result in normal language so even a non-technical person can understand why the place is risky.
+In one sentence: give it a location (or a thousand), and it tells you how often
+that land has actually been under water, what that history costs per year in
+money, and it keeps watching so you find out when the answer changes.
 
-The first version still runs without any paid satellite account. That is intentional because the foundation should work cleanly first.
+---
 
-On top of that foundation, this repo now also has the serious version wired in: live Sentinel-1 / Sentinel-2 paths, Copernicus search routes, PostGIS storage, Qdrant evidence search, QGIS export, async jobs, and Docker Compose.
+## Why this exists
 
-And on top of *that*, it is now a platform, not a one-shot tool:
+Flood-zone maps are coarse, often stale, and silent about the one property you
+care about. Site surveys are accurate but cost hundreds per visit and describe
+a single day. Between those two options sits a decade of free, public,
+sub-20-metre satellite imagery that has photographed every site on Earth
+every few days since 2015 — and almost nobody underwriting property risk
+looks at it.
 
-- **Portfolio-scale analysis** — upload a CSV or GeoJSON of hundreds or thousands of assets and get batch risk analysis with portfolio-level aggregation: value at risk, value-weighted risk score, risk distribution, top risk assets.
-- **Continuous monitoring** — enable monitoring on a portfolio and a background scheduler re-scans it, diffs risk against the previous snapshot, and raises alerts when an asset's risk level changes or its score jumps. Alerts can be pushed to a webhook (Slack, internal service).
-- **Underwriter reports** — decision-grade HTML reports (zero extra dependencies) and PDF reports (with `reportlab`) for single assets and whole portfolios.
-- **Multi-tenant API** — organizations with their own hashed API keys, plan tiers (starter / professional / enterprise), monthly call quotas, per-minute rate limits, and per-endpoint usage metering.
-- **A self-explanatory dashboard** at `/` — the whole workflow on screen: paste a CSV of assets,
-  scan, read KPIs (value at risk, expected annual loss), toggle monitoring, acknowledge alerts,
-  run deep single-location analyses with live progress and real satellite images, and open
-  underwriter reports — every step explained inline, plus a one-click 30-second guided demo.
-- **Deep real-imagery analysis** (`POST /api/analyze/deep`) — no synthetic rasters: real Sentinel-2 pixels of the exact location. True-color before/after images with the detected flood overlay, cloud masking from the scene classification layer, per-scene adaptive Otsu water thresholds, NDVI/NDBI change detection, self-healing scene search that widens windows through cloudy periods, per-AOI cloud-quality grading, and a historical index timeline sampled from the full archive back to 2015 with trend and anomaly statistics. Reports embed the actual satellite images and the timeline chart.
+GeoRisk Copilot closes that gap:
 
-## Why this is worth building
+- **Banks** can check collateral before lending against it.
+- **Insurers** can price flood cover from observed frequency, not zone averages.
+- **Logistics and real-estate teams** can compare candidate sites on evidence.
+- **Anyone holding a portfolio** can find out which 5% of their assets carry
+  80% of their flood exposure — and get an alert when a site's behaviour changes.
 
-- Banks can use it before giving loans against properties.
-- Insurance teams can use it before pricing flood risk.
-- Logistics teams can use it to see if warehouses or roads are exposed.
-- Climate and satellite companies can use the same idea for real-time monitoring.
-- It shows backend APIs, geospatial thinking, raster processing, vector datasets, RAG, and product thinking in one clean project.
+## What it does
 
-## What it does right now
+### Portfolio-scale analysis
+Upload a CSV or GeoJSON of hundreds or thousands of assets and get batch risk
+analysis with portfolio-level aggregation: total value at risk, value-weighted
+risk score, risk distribution, and the top-risk assets ranked. One failed asset
+never sinks the batch — failures are collected and reported alongside results.
 
-1. Accepts an AOI, which means "area of interest", as a simple GeoJSON polygon.
-2. Builds a deterministic demo raster for that area.
-3. Detects old water, current water, newly flooded water, built-up expansion, vegetation stress, and exposure zones.
-4. Cleans noisy raster pixels.
-5. Converts risk pixels into vector map features.
-6. Calculates a risk score from:
-   - flood spread
-   - newly flooded area
-   - low elevation exposure
-   - built-up exposure
-   - road access exposure
-   - built-up expansion
-   - vegetation stress
-   - overlapping exposure zones
-7. Generates a plain-English explanation using a small local RAG-style evidence search.
-8. Exports the risk vectors as GeoJSON.
-9. Exports the same vectors as GeoPackage when the geo stack is installed.
-10. Creates a QGIS project file that points to those vectors.
-11. Builds a satellite scene plan for before/after Sentinel-1 and Sentinel-2 searches.
-12. Calculates evaluation metrics like IoU, precision, recall, and F1 when reference masks are provided.
-13. Returns a JSON response that can be shown in a dashboard or used by another service.
-14. Runs long analyses as background jobs.
-15. Saves analysis runs and vector geometries into PostGIS.
-16. Saves explanation chunks into Qdrant so they can be searched later.
-17. Checks QGIS, Copernicus, Planetary Computer, PostGIS, and Qdrant integration status.
+### Deep single-site analysis — real pixels, not proxies
+`POST /api/analyze/deep` works entirely from real Sentinel-2 imagery of the
+exact location:
 
-## Project status
+- **Empirical flood history.** The archive is sampled back to 2015 and every
+  pixel is classified by how often it has been observed wet: permanent water
+  (the sea being the sea), seasonal water, occasionally flooded land, dry land.
+  The output is an *observed* annual flood probability — how many of the last
+  ten years this land actually flooded — not a modelled guess. Tides and
+  riverbanks are excluded by construction, so a coastal site is not "flooded"
+  simply because the ocean is next to it.
+- **True-colour evidence.** Real before/after satellite photographs, the
+  detected flood overlay, and a water-occurrence heatmap, embedded in reports.
+- **Adaptive detection.** Cloud masking from the scene-classification layer,
+  per-scene Otsu water thresholds (clamped to physically plausible ranges),
+  NDVI/NDBI change detection, and a self-healing scene search that widens its
+  window through cloudy monsoon periods.
+- **Terrain.** Copernicus GLO-30 elevation: how much of the site sits within
+  two metres of sea level, where water pools, whether it can drain.
+- **History-aware scoring.** A quiet before/after pair can never score "low"
+  for a site the archive has watched flood nine years running — the multi-year
+  record floors the event score.
 
-- The core multi-risk pipeline is working locally.
-- The no-install demo server works with only Python and numpy.
-- The FastAPI app is working with REST endpoints.
-- STAC satellite search is included for open-data discovery.
-- Live Sentinel-2 optical analysis is implemented.
-- Live Sentinel-1 SAR analysis is implemented.
-- Copernicus Data Space STAC, OData, token-check, and download routes are included.
-- GeoJSON, GeoPackage, and QGIS export are included.
-- Evaluation metrics are included.
-- PostGIS storage is wired for analysis runs and geospatial risk vector geometries.
-- Qdrant is wired for searchable explanation/evidence vectors.
-- Docker Compose brings up the API, PostGIS, and Qdrant together.
+### Financial translation
+Physical findings become money: expected annual loss, probable maximum loss,
+an indicative annual premium, and ten-year expected loss — computed from the
+observed flood probability, terrain-adjusted damage ratios, and asset value,
+with every assumption listed for audit. The difference between "risk score 71"
+and "this costs ₹239,000 a year" is the difference between a curiosity and a
+decision.
 
-## How to run the quick demo
+### Continuous monitoring
+Enable monitoring on a portfolio and a background scheduler re-scans it,
+diffs each result against the previous snapshot, and raises alerts when an
+asset's risk level changes or its score moves materially. Alerts can be pushed
+to any webhook (Slack, an internal service).
 
-Use this when you just want to see the system work without installing FastAPI.
+### Reports people actually read
+- **Underwriter reports** — decision-grade HTML (zero extra dependencies) and
+  PDF (with `reportlab`), embedding the actual satellite images, the historical
+  timeline, and the reasoning.
+- **Narrative reports** — a 1,800–3,000-word written assessment in professional
+  prose, structured for an underwriting committee: executive summary, evidence,
+  terrain, financial interpretation, limitations, recommendation. When a free
+  **Gemini API key** is configured the wording is done by Gemini under strict
+  instructions to use only the analysis facts; with no key, a built-in composer
+  writes the same report offline. Either way, every number traces back to the
+  pipeline — the model words the report, it does not make the risk calls.
+
+### A dashboard that explains itself
+The web UI at `/` walks through the whole workflow: paste assets, scan, see
+the portfolio on an interactive map with risk-coloured pins, read
+plain-language verdicts ("send for manual review before you lend") rather than
+bare scores, run deep analyses with live progress and real imagery, toggle
+monitoring, acknowledge alerts, and open reports — with a one-click 30-second
+guided demo for first-time visitors.
+
+### Multi-tenant API
+Organizations with individually hashed API keys, plan tiers (starter /
+professional / enterprise), monthly call quotas, per-minute rate limits, and
+per-endpoint usage metering. Admin endpoints create orgs, rotate keys, and
+inspect usage.
+
+---
+
+## Quick start
+
+### The 30-second version (no installation beyond Python + numpy)
 
 ```bash
 make demo-server
 ```
 
-Then open:
+Open `http://127.0.0.1:8000` and press **Run the 30-second demo**.
 
-```text
-http://127.0.0.1:8000
-```
-
-Click **Run Analysis**.
-
-## How to run the real FastAPI app
-
-Create a virtual environment:
+### The full API
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-```
-
-Install the API dependencies:
-
-```bash
 pip install -r requirements.txt
-```
-
-Start the API:
-
-```bash
 make api
 ```
 
-Open:
+Open `http://127.0.0.1:8000` — interactive API docs live at `/docs`.
 
-```text
-http://127.0.0.1:8000
-```
+### Real satellite processing
 
-FastAPI docs will be available at:
-
-```text
-http://127.0.0.1:8000/docs
-```
-
-## How to run the production-shaped stack
-
-Use this when you want the interview-grade version with the real backend services.
-
-Create your local env file:
-
-```bash
-cp .env.example .env
-```
-
-Then start the services:
-
-```bash
-make prod-up
-```
-
-This starts:
-
-- FastAPI on `http://127.0.0.1:8000`
-- PostGIS on host port `55432`
-- Qdrant on `http://127.0.0.1:6333`
-
-PostGIS uses `55432` on your laptop because many machines already have local Postgres on `5432`. Inside Docker, the API still talks to `postgis:5432`.
-
-Check the stack:
-
-```bash
-python3 scripts/check_production_stack.py
-```
-
-Run an async job:
-
-```bash
-curl -X POST http://127.0.0.1:8000/api/jobs/analyze \
-  -H "Content-Type: application/json" \
-  --data @examples/job_demo_analysis_request.json
-```
-
-## How to enable real satellite raster processing
-
-The basic demo runs with light dependencies.
-
-The live Sentinel-2 pipeline needs the geo stack:
+The live Sentinel-2/Sentinel-1 pipelines need the geo stack:
 
 ```bash
 pip install -r requirements-live.txt
 ```
 
-Then use:
+Then use `POST /api/analyze/deep` (or `/api/analyze/live`,
+`/api/analyze/live-sar`). No paid accounts are required — imagery comes from
+open STAC catalogues (Microsoft Planetary Computer, Copernicus Data Space).
 
-```http
-POST /api/analyze/live
-```
-
-Important honesty:
-
-- STAC scene search is already integrated.
-- Live Sentinel-2 NDWI processing is implemented behind `/api/analyze/live`.
-- Live Sentinel-1 SAR processing is implemented behind `/api/analyze/live-sar`.
-- It needs `rasterio` to read real GeoTIFF/COG assets.
-- Microsoft Planetary Computer assets may need URL signing, so `planetary-computer` is included in `requirements-live.txt`.
-- Copernicus Data Space integration is available for STAC search, OData product search, token checks, and credential-based product downloads.
-- PyQGIS is not a normal pip dependency. You need QGIS installed separately if you want direct `qgis.core` imports.
-
-## Run tests
+### Beautifully worded reports with a free Gemini key
 
 ```bash
-make test
+export GEMINI_API_KEY=your_free_key   # aistudio.google.com — free tier is enough
 ```
 
-The tests focus on the important foundation:
+Then `POST /api/reports/narrative {"asset_id": "..."}` (or press **Write
+2,000-word narrative report** in the dashboard after a deep analysis). Without
+a key, the offline composer produces the same report structure — the system
+never *requires* an LLM.
 
-- AOI validation
-- flood mask generation
-- built-up expansion detection
-- vegetation stress detection
-- multi-layer vector export
-- raster-to-vector conversion
-- risk score behavior
-- local RAG explanation
-- STAC request body generation
-- API key checking
+### The production-shaped stack
 
-## Example request
-
-```json
-{
-  "asset_id": "warehouse-mumbai-demo",
-  "asset_name": "Demo Warehouse",
-  "aoi": {
-    "type": "Polygon",
-    "coordinates": [
-      [
-        [72.8200, 19.0200],
-        [72.8500, 19.0200],
-        [72.8500, 19.0500],
-        [72.8200, 19.0500],
-        [72.8200, 19.0200]
-      ]
-    ]
-  },
-  "analysis_mode": "demo",
-  "parameters": {
-    "water_threshold": 0.52,
-    "built_up_threshold": 0.50,
-    "vegetation_drop_threshold": 0.20,
-    "minimum_flood_cells": 6,
-    "minimum_change_cells": 8,
-    "risk_sensitivity": "balanced"
-  }
-}
+```bash
+cp .env.example .env
+make prod-up          # FastAPI + PostGIS (host port 55432) + Qdrant, via Docker Compose
+python3 scripts/check_production_stack.py
 ```
+
+---
+
+## Memory & capacity guardrails
+
+Deep scans stream real satellite data, and the server is engineered so that no
+combination of requests can OOM it:
+
+- **Windowed, decimated raster reads** — every band is fetched as a windowed
+  COG request decimated to at most `RASTER_WINDOW_MAX_SIZE`² pixels
+  (client-supplied sizes are clamped). A full deep scan's working arrays stay
+  in the tens of megabytes.
+- **Bounded GDAL cache** — GDAL's block cache defaults to 5% of system RAM;
+  the app caps it at `GDAL_CACHE_MAX_MB` (128 MB) before the first raster open.
+- **A global scan gate** — at most `MAX_CONCURRENT_HEAVY_SCANS` raster scans
+  run at once across *all* entry points: inline API calls, background jobs,
+  portfolio batches, and the monitoring scheduler share one budget. Inline
+  callers that can't get a slot within `INLINE_SCAN_WAIT_SECONDS` receive
+  HTTP 429 with guidance to resubmit as `{"background": true}`.
+- **Job-queue backpressure and retention** — submits beyond `MAX_QUEUED_JOBS`
+  are rejected with 429 instead of piling up, and only the newest
+  `MAX_RETAINED_JOB_RESULTS` completed results (which embed satellite images)
+  stay in memory; older payloads are evicted, the oldest records dropped.
+- **Optional external workers (Celery)** — set `CELERY_BROKER_URL` (e.g.
+  Redis) and run `celery -A app.jobs.celery_worker worker --concurrency=2`:
+  registered job types (`analysis:deep`, `portfolio:analyze`) then execute in
+  separate worker processes and never touch the API process's memory. Without
+  a broker everything falls back to the built-in bounded thread executor, so
+  the no-install demo is unchanged.
+
+Live capacity — active scans, queue depth, backend in use — is visible at
+`GET /api/monitoring/status` under `capacity`.
+
+---
 
 ## Portfolio quickstart
 
@@ -250,7 +201,7 @@ curl -X POST http://127.0.0.1:8000/api/admin/orgs \
   --data '{"name": "Acme Insurance", "plan": "professional"}'
 ```
 
-The response contains the org's API key (shown only once). Then upload a portfolio:
+The response contains the org's API key (shown only once). Upload a portfolio:
 
 ```bash
 curl -X POST http://127.0.0.1:8000/api/portfolios \
@@ -258,7 +209,7 @@ curl -X POST http://127.0.0.1:8000/api/portfolios \
   --data "{\"name\": \"India Logistics\", \"csv\": \"$(sed 's/$/\\n/' examples/portfolio_assets.csv | tr -d '\n')\"}"
 ```
 
-Analyze it, enable monitoring, and pull a report:
+Analyze it, enable monitoring, pull a report:
 
 ```bash
 curl -X POST http://127.0.0.1:8000/api/portfolios/<id>/analyze -H "X-API-Key: grk_..." -d '{}'
@@ -266,177 +217,171 @@ curl -X POST http://127.0.0.1:8000/api/portfolios/<id>/monitoring -H "X-API-Key:
 curl -X POST http://127.0.0.1:8000/api/reports/portfolio/<id> -H "X-API-Key: grk_..." -d '{"format": "html"}'
 ```
 
-CSV columns: `asset_id, asset_name, latitude, longitude` (required), `buffer_km, value, category` (optional). `value` powers the value-at-risk numbers in portfolio summaries and reports.
+CSV columns: `asset_id, asset_name, latitude, longitude` (required);
+`buffer_km, value, category` (optional — `value` powers every money figure).
+Set `"analysis_mode": "deep"` (or `"live"` / `"sar"`) when creating a portfolio
+to scan against real Sentinel imagery; batch deep scans are best run with
+`{"background": true}`.
 
-Set `"analysis_mode": "deep"` (or `"live"` / `"sar"`) when creating a portfolio to scan it against
-real Sentinel imagery instead of the demo rasters. Live batch scans skip per-asset images and
-history to keep snapshots lean and are best run with `{"background": true}` — a deep analysis
-takes tens of seconds per asset.
+## Example single-asset request
 
-## Memory & capacity guardrails
+```json
+{
+  "asset_id": "warehouse-mumbai-demo",
+  "asset_name": "Demo Warehouse",
+  "aoi": {
+    "type": "Polygon",
+    "coordinates": [[
+      [72.8200, 19.0200], [72.8500, 19.0200], [72.8500, 19.0500],
+      [72.8200, 19.0500], [72.8200, 19.0200]
+    ]]
+  },
+  "analysis_mode": "demo"
+}
+```
 
-Deep scans stream real satellite data, and the server is designed so that no
-combination of requests can OOM it:
+---
 
-- **Windowed, decimated raster reads** — every band is read as a windowed COG
-  request decimated to at most `RASTER_WINDOW_MAX_SIZE`² pixels (client-supplied
-  sizes are clamped). A full deep scan's working arrays stay in the tens of MB.
-- **Bounded GDAL cache** — GDAL's block cache defaults to 5% of system RAM; the
-  app caps it at `GDAL_CACHE_MAX_MB` (128 MB) before the first raster open.
-- **A global scan gate** — at most `MAX_CONCURRENT_HEAVY_SCANS` raster scans run
-  at once across *all* entry points (inline API calls, background jobs,
-  portfolio batches, the monitoring scheduler). Inline callers that can't get a
-  slot within `INLINE_SCAN_WAIT_SECONDS` receive HTTP 429 with guidance to
-  resubmit as `{"background": true}`.
-- **Job queue backpressure & retention** — submits beyond `MAX_QUEUED_JOBS` are
-  rejected with 429 instead of piling up, and only the newest
-  `MAX_RETAINED_JOB_RESULTS` completed results (which embed satellite images)
-  are kept in memory; older ones are evicted, oldest records dropped.
-- **Optional external workers (Celery)** — set `CELERY_BROKER_URL` (e.g. Redis)
-  and run `celery -A app.jobs.celery_worker worker --concurrency=2`: registered
-  job types (`analysis:deep`, `portfolio:analyze`) then execute in separate
-  worker processes and never touch the API process's memory. Without a broker,
-  everything falls back to the built-in bounded thread executor, so the
-  no-install demo still works.
+## API surface
 
-Live capacity is visible at `GET /api/monitoring/status` under `capacity`
-(active scans, queue depth, backend in use).
+Core analysis and data:
 
-## Main API endpoints
+- `GET /health` · `GET /ready` · `GET /api/demo-request` · `GET /api/live/requirements`
+- `POST /api/analyze` (demo) · `POST /api/analyze/live` (Sentinel-2) ·
+  `POST /api/analyze/live-sar` (Sentinel-1) ·
+  `POST /api/analyze/deep` (full real-imagery + history; supports `{"background": true}`)
+- `POST /api/jobs/analyze` · `GET /api/jobs` · `GET /api/jobs/{job_id}`
+- `GET /api/analysis-runs` · `GET /api/analysis-runs/{analysis_id}` · `POST /api/evidence/search`
+- `POST /api/export/geojson` · `POST /api/export/geopackage` · `POST /api/export/qgis`
+- `POST /api/evaluate` (IoU / precision / recall / F1 against reference masks)
+- `POST /api/satellite/plan` · `POST /api/satellite/search`
+- Copernicus Data Space: `GET /api/copernicus/status` · `POST /api/copernicus/token-check` ·
+  `POST /api/copernicus/stac/search` · `POST /api/copernicus/products/search` ·
+  `POST /api/copernicus/products/download`
+- Storage: `GET /api/storage/status` · `POST /api/storage/migrate` · `GET /api/integrations/status`
 
-- `GET /health`
-- `GET /ready`
-- `GET /api/demo-request`
-- `GET /api/live/requirements`
-- `GET /api/integrations/status`
-- `GET /api/storage/status`
-- `GET /api/copernicus/status`
-- `POST /api/analyze`
-- `POST /api/analyze/live`
-- `POST /api/analyze/live-sar`
-- `POST /api/storage/migrate`
-- `POST /api/jobs/analyze`
-- `GET /api/jobs`
-- `GET /api/jobs/{job_id}`
-- `GET /api/analysis-runs`
-- `GET /api/analysis-runs/{analysis_id}`
-- `POST /api/evidence/search`
-- `POST /api/copernicus/token-check`
-- `POST /api/copernicus/stac/search`
-- `POST /api/copernicus/products/search`
-- `POST /api/copernicus/products/download`
-- `POST /api/export/geojson`
-- `POST /api/export/geopackage`
-- `POST /api/export/qgis`
-- `POST /api/evaluate`
-- `POST /api/satellite/plan`
-- `POST /api/satellite/search`
+Platform (portfolios, monitoring, reports, tenants):
 
-Platform endpoints (portfolio, monitoring, reports, tenants):
+- `POST /api/portfolios` (from `csv` or `geojson`) · `GET /api/portfolios` ·
+  `GET /api/portfolios/{id}` · `DELETE /api/portfolios/{id}`
+- `POST /api/portfolios/{id}/analyze` · `GET /api/portfolios/{id}/snapshot` ·
+  `GET /api/portfolios/{id}/history` · `POST /api/portfolios/{id}/scan` ·
+  `POST /api/portfolios/{id}/monitoring`
+- `GET /api/monitoring/status` (includes live `capacity`) · `GET /api/alerts` ·
+  `POST /api/alerts/{id}/ack`
+- `POST /api/reports/asset` (`format`: `html` | `pdf`) ·
+  `POST /api/reports/portfolio/{id}` ·
+  `POST /api/reports/narrative` (1,800–3,000-word written report; Gemini or offline) ·
+  `GET /api/reports/support`
+- `GET /api/plans` · `GET /api/usage`
+- Admin: `POST /api/admin/orgs` · `GET /api/admin/orgs` ·
+  `POST /api/admin/orgs/{id}/rotate-key` · `POST /api/admin/orgs/{id}/plan` ·
+  `DELETE /api/admin/orgs/{id}` · `GET /api/admin/orgs/{id}/usage`
 
-- `POST /api/analyze/deep` (real imagery + history; add `{"background": true}` to run as a job)
+---
 
-- `POST /api/portfolios` (create from `csv` or `geojson`)
-- `GET /api/portfolios`
-- `GET /api/portfolios/{id}`
-- `DELETE /api/portfolios/{id}`
-- `POST /api/portfolios/{id}/analyze` (inline, or `{"background": true}` for a job)
-- `GET /api/portfolios/{id}/snapshot`
-- `GET /api/portfolios/{id}/history`
-- `POST /api/portfolios/{id}/monitoring`
-- `POST /api/portfolios/{id}/scan`
-- `GET /api/monitoring/status`
-- `GET /api/alerts`
-- `POST /api/alerts/{id}/ack`
-- `POST /api/reports/asset` (`format`: `html` or `pdf`)
-- `POST /api/reports/portfolio/{id}`
-- `GET /api/reports/support`
-- `GET /api/plans`
-- `GET /api/usage`
-- `POST /api/admin/orgs`, `GET /api/admin/orgs`, `POST /api/admin/orgs/{id}/rotate-key`, `POST /api/admin/orgs/{id}/plan`, `DELETE /api/admin/orgs/{id}`, `GET /api/admin/orgs/{id}/usage`
+## How the analysis actually works
 
-## File structure
+1. **Scene selection.** STAC search finds candidate Sentinel-2 scenes around
+   the event date; candidates are ranked by *actual cloudiness over the AOI*,
+   not scene-level metadata, and the search self-heals through cloudy periods
+   by widening its window (45 → 75 → 120 days) and relaxing cloud limits.
+2. **Index computation.** Green/red/NIR/SWIR bands are read as windowed,
+   decimated COG requests; clouds are masked with the scene-classification
+   layer; NDWI (water), NDVI (vegetation), NDBI (built-up) are computed.
+3. **Water detection.** Per-scene adaptive Otsu thresholds on NDWI, clamped to
+   a physically plausible range so a dry scene cannot hallucinate water.
+4. **History.** The archive back to 2015 is sampled at regular intervals; each
+   pixel is classified by wet-occurrence into permanent / seasonal /
+   occasional / dry. Permanent water is excluded from flood detection — the
+   tide moving the waterline is not a flood.
+5. **Scoring.** Event-window changes are scored, then floored by the
+   empirical history so the multi-year record always wins over a lucky pair
+   of quiet photographs.
+6. **Money.** Observed probability × terrain-and-category-adjusted damage
+   ratio × asset value, capped and fully audited.
+7. **Words.** Findings become plain-English narrative — template-driven in
+   the pipeline, and optionally long-form prose via Gemini for committee-ready
+   reports.
+
+## Project structure
 
 ```text
 app/
-  api/          FastAPI routes
+  analytics/    terrain, empirical flood frequency, financial loss modelling
+  api/          FastAPI routes (core + platform)
   auth/         API key checks
   config/       environment settings
-  export/       GeoJSON, GeoPackage, and QGIS export helpers
-  jobs/         background job manager
-  models/       request and response helpers
+  export/       GeoJSON, GeoPackage, and QGIS export
+  imagery/      indices, true-colour rendering, archive time series
+  jobs/         background jobs: bounded executor, registry, optional Celery
+  models/       request/response helpers
   monitoring/   scheduled portfolio re-scans and change alerts
-  pipeline/     flood detection and risk scoring
-  portfolio/    bulk asset ingestion, batch analysis, risk aggregation
-  qgis/         QGIS and qgis_process checks
-  rag/          local explanation and vector-search fallback
-  reports/      underwriter-grade HTML and PDF risk reports
+  pipeline/     flood detection, risk scoring, deep analysis, scan gate
+  portfolio/    bulk ingestion, batch analysis, aggregation
+  qgis/         QGIS integration checks
+  rag/          local explanation and evidence search
+  reports/      HTML, PDF, and long-form narrative reports
   satellite/    STAC, Planetary Computer, and Copernicus clients
-  static/       browser dashboard
+  static/       the browser dashboard
   storage/      memory, PostGIS, and Qdrant storage layers
   tenants/      organizations, API keys, plans, usage metering
-  utils/        small geo/json helpers
-docs/           beginner-friendly project notes
-examples/       sample requests
-scripts/        local demo and CLI helpers
-tests/          unittest tests
+  utils/        small geo/JSON helpers
+docs/           project notes (architecture, API guide, data sources, roadmap)
+examples/       sample requests and portfolio CSVs
+scripts/        demo server and stack checks
+tests/          unit tests (118, all offline — no network required)
 ```
 
-More detail is in `docs/FILE_STRUCTURE.md`.
+More detail: `docs/FILE_STRUCTURE.md`, `docs/ARCHITECTURE.md`,
+`docs/API_GUIDE.md`, `docs/DATA_SOURCES.md`, `docs/PRODUCTION_STACK.md`,
+`docs/ROADMAP.md`.
 
-Useful docs:
+## Tests
 
-- `docs/API_GUIDE.md`
-- `docs/ARCHITECTURE.md`
-- `docs/DATA_SOURCES.md`
-- `docs/DEMO_SCRIPT.md`
-- `docs/INTERVIEW_STORY.md`
-- `docs/PRODUCTION_STACK.md`
-- `docs/ROADMAP.md`
+```bash
+make test
+```
 
-## Open-data plan
+The suite covers AOI validation, flood-mask generation, change detection,
+raster-to-vector conversion, risk-score behaviour, empirical frequency
+classification, terrain assessment, the financial model, history-aware score
+blending, narrative generation (prompt discipline and the offline composer),
+job retention and backpressure, scan-gate concurrency, portfolio batching,
+monitoring alerts, multi-tenancy, and report building — all without network
+access.
 
-The app is designed around STAC, which is a common API style for searching satellite imagery by place and time.
+## Data sources & honesty
 
-The intended live sources are:
+- **Sentinel-2** optical imagery (2015→) for water, vegetation, and built-up
+  signals; **Sentinel-1** SAR for cloud-tolerant flood detection.
+- **Copernicus GLO-30** elevation for terrain and drainage.
+- All open data via STAC — the system runs end-to-end without paid accounts.
 
-- Sentinel-1 SAR for flood detection when clouds are present.
-- Sentinel-2 optical imagery for water, vegetation, and built-up signals.
-- SRTM or similar elevation data for low-lying area checks.
-- Rainfall products later, so we can connect flood risk to recent storms.
+And the honest edges, stated rather than hidden: optical satellites cannot see
+through cloud, so monsoon weeks are undersampled and observed flood
+frequencies skew conservative; a decade is a good record but not a long one
+for tail events; and the financial model is an indicative screening tool, not
+a hydraulic study — which is why every report lists its assumptions for audit.
 
-## What makes this interview-grade
+## Configuration
 
-- It is not just a notebook.
-- It has an API.
-- It has auth.
-- It has a UI.
-- It has tests.
-- It has a readable folder structure.
-- It has a real product story.
-- It separates demo analysis from live satellite search.
-- It converts multiple raster-derived signals into vector datasets.
-- It already writes to PostGIS and Qdrant in production mode instead of hardcoding everything into one file.
+Copy `.env.example` and adjust. The interesting groups:
 
-## Next upgrades
+| Group | Variables |
+|---|---|
+| Auth & tenancy | `API_KEY` (admin), per-org keys via `/api/admin/orgs` |
+| Capacity | `MAX_CONCURRENT_HEAVY_SCANS`, `MAX_QUEUED_JOBS`, `MAX_RETAINED_JOB_RESULTS`, `INLINE_SCAN_WAIT_SECONDS`, `RASTER_WINDOW_MAX_SIZE`, `GDAL_CACHE_MAX_MB` |
+| Workers | `CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND` |
+| Narrative reports | `GEMINI_API_KEY` (free tier works), `GEMINI_MODEL` |
+| Monitoring | `MONITOR_INTERVAL_SECONDS`, `MONITOR_SCORE_DELTA`, `ALERT_WEBHOOK_URL` |
+| Storage | `ENABLE_POSTGIS`, `POSTGIS_DSN`, `ENABLE_QDRANT`, `QDRANT_URL` |
+| Imagery | `DEFAULT_STAC_ENDPOINT`, Copernicus credentials |
 
-1. Add a small manually labeled evaluation dataset.
-2. Add richer map styling for the QGIS project.
-3. Add address geocoding so users can submit an address as well as an AOI.
-4. Add rainfall and DEM ingestion as live data layers.
-5. Add a worker queue for heavier live imagery jobs.
-6. Deploy the API and dashboard.
+## Roadmap
 
-## What changed in the stronger version
-
-- The project now has a live-satellite path instead of only a demo path.
-- The API can plan before/after Sentinel searches around an event date.
-- The code can build NDWI from real green and NIR assets when `rasterio` is installed.
-- The code can process real Sentinel-1 RTC `VV`/`VH` assets for cloud-tolerant flood detection.
-- `/api/integrations/status` tells you whether PyQGIS and Planetary Computer URL signing are actually available.
-- Copernicus Data Space STAC and OData routes are now backend-connected.
-- The dashboard can export GeoJSON, GeoPackage, and QGIS files.
-- The demo now returns flood, water extent, built-up expansion, vegetation stress, and exposure-zone vectors.
-- The response includes a business-facing decision recommendation.
-- The platform can report IoU, precision, recall, and F1 for validation.
-- The project is still runnable without paid accounts, which keeps demos smooth.
+1. A small manually labelled evaluation dataset for detection accuracy.
+2. Address geocoding, so a street address is as good as a polygon.
+3. Rainfall ingestion, connecting observed floods to the storms that caused them.
+4. Richer QGIS project styling.
+5. Hosted deployment of the API and dashboard.

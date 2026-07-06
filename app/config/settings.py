@@ -27,6 +27,8 @@ class AppSettings:
     gdal_cache_max_mb: int
     celery_broker_url: str | None
     celery_result_backend: str | None
+    gemini_api_key: str | None
+    gemini_model: str
     monitor_interval_seconds: int
     monitor_score_delta: int
     alert_webhook_url: str | None
@@ -55,6 +57,8 @@ def get_settings() -> AppSettings:
         gdal_cache_max_mb=int(os.getenv("GDAL_CACHE_MAX_MB", "128")),
         celery_broker_url=_none_if_blank(os.getenv("CELERY_BROKER_URL")),
         celery_result_backend=_none_if_blank(os.getenv("CELERY_RESULT_BACKEND")),
+        gemini_api_key=_none_if_blank(os.getenv("GEMINI_API_KEY")),
+        gemini_model=os.getenv("GEMINI_MODEL", "gemini-2.0-flash"),
         monitor_interval_seconds=int(os.getenv("MONITOR_INTERVAL_SECONDS", "21600")),
         monitor_score_delta=int(os.getenv("MONITOR_SCORE_DELTA", "10")),
         alert_webhook_url=_none_if_blank(os.getenv("ALERT_WEBHOOK_URL")),

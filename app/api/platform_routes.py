@@ -25,7 +25,9 @@ from app.reports.html_report import (
     build_asset_report_html,
     build_portfolio_report_html,
     save_report_html,
+    save_report_text,
 )
+from app.reports.narrative import build_narrative_report
 from app.reports.pdf_report import pdf_support_status, save_asset_report_pdf, save_portfolio_report_pdf
 from app.storage.service import storage_service
 from app.tenants.metering import QuotaExceededError, RateLimitExceededError, usage_meter
@@ -325,6 +327,26 @@ def asset_report(payload: dict[str, Any], x_api_key: ApiKeyHeader = None) -> dic
     html_text = build_asset_report_html(analysis)
     path = save_report_html(html_text, f"{analysis['asset']['asset_id']}_risk_report")
     return {"message": "Asset HTML report created.", "file_path": str(path), "html": html_text}
+
+
+@platform_router.post("/api/reports/narrative")
+def narrative_report(payload: dict[str, Any], x_api_key: ApiKeyHeader = None) -> dict[str, Any]:
+    """Write a long-form (1,800-3,000 word) narrative risk report for a stored analysis.
+
+    Uses the Gemini API when GEMINI_API_KEY is configured (the free tier is
+    sufficient); otherwise a deterministic local composer writes the same
+    report structure offline. Either way, every fact comes from the analysis.
+    """
+    _resolve_org(x_api_key, "reports.narrative")
+    asset_id = payload.get("asset_id")
+    if not asset_id:
+        raise HTTPException(status_code=400, detail="Send the asset_id of a stored analysis.")
+    analysis = storage_service.get_by_asset_id(str(asset_id))
+    if not analysis:
+        raise HTTPException(status_code=404, detail="No stored analysis for this asset_id. Run an analysis first.")
+    report = build_narrative_report(analysis)
+    path = save_report_text(report["report_markdown"], f"{asset_id}_narrative_report")
+    return {"message": "Narrative report created.", "file_path": str(path), **report}
 
 
 @platform_router.post("/api/reports/portfolio/{portfolio_id}")

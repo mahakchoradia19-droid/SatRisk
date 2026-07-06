@@ -134,6 +134,15 @@ def save_report_html(html_text: str, name: str) -> Path:
     return path
 
 
+def save_report_text(text: str, name: str) -> Path:
+    export_dir = Path(get_settings().export_dir)
+    export_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    path = export_dir / f"{name}_{stamp}.md"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
 def _findings_section(findings: list[dict[str, str]]) -> str:
     if not findings:
         return ""

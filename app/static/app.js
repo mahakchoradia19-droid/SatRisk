@@ -519,6 +519,22 @@ function renderDeep(analysis) {
   ].join("") : '<p class="hint">Set an asset value to get loss estimates.</p>';
 }
 
+$("dp-narrative").addEventListener("click", async () => {
+  if (!lastDeepAssetId) return;
+  const button = $("dp-narrative");
+  try {
+    button.disabled = true;
+    setStatus("Writing the narrative report — this reads every number from the analysis…");
+    const result = await api("/api/reports/narrative", { method: "POST", body: JSON.stringify({ asset_id: lastDeepAssetId }) });
+    const html = `<!doctype html><meta charset="utf-8"><title>Narrative report</title>` +
+      `<body style="max-width:760px;margin:40px auto;font-family:Georgia,serif;line-height:1.65;padding:0 20px">` +
+      `<pre style="white-space:pre-wrap;font:inherit">${result.report_markdown.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</pre></body>`;
+    openHtmlReport(html);
+    setStatus(`Narrative report ready: ${result.word_count} words, written by ${result.generator}. Also saved under exports/.`);
+  } catch (error) { setStatus(`Narrative report failed: ${error.message}`, true); }
+  finally { button.disabled = false; }
+});
+
 $("dp-report").addEventListener("click", async () => {
   if (!lastDeepAssetId) return;
   try {

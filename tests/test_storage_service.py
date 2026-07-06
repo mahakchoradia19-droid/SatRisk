@@ -31,6 +31,8 @@ def _settings() -> AppSettings:
         gdal_cache_max_mb=128,
         celery_broker_url=None,
         celery_result_backend=None,
+        gemini_api_key=None,
+        gemini_model="gemini-2.0-flash",
         monitor_interval_seconds=3600,
         monitor_score_delta=10,
         alert_webhook_url=None,
