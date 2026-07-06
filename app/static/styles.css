@@ -136,3 +136,27 @@ button.ghost.danger { color: var(--red); }
 .foot { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap;
   color: var(--muted); font-size: 12px; margin-top: 28px; }
 code { background: #eef1f4; border-radius: 4px; padding: 1px 5px; font-size: 12px; }
+
+/* ------------------------------------------------------ map, verdict, note, tooltip */
+.map { height: 300px; width: 100%; border-radius: 10px; border: 1px solid var(--line);
+  background: #eef2f5; z-index: 0; }
+.howto-cta { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.howto-cta .hint { max-width: 220px; }
+
+.verdict { border-radius: 10px; padding: 12px 16px; margin: 4px 0 14px; font-size: 14px;
+  border-left: 5px solid var(--muted); background: #f8f9fa; }
+.verdict-low { border-left-color: var(--green); background: #eef8f1; }
+.verdict-moderate { border-left-color: var(--amber); background: #fef8e8; }
+.verdict-high { border-left-color: var(--red); background: #fdeeec; }
+.verdict-severe { border-left-color: var(--red); background: #fce8e6; }
+.verdict-inline { font-weight: 600; font-size: 14px; margin-bottom: 6px; }
+
+.note { background: #eef4ff; border: 1px solid #cfe0ff; border-radius: 10px;
+  padding: 10px 14px; margin: 0 0 14px; font-size: 13px; color: #1b3a6b; }
+
+.info { display: inline-flex; align-items: center; justify-content: center; cursor: help;
+  color: var(--brand); font-size: 12px; opacity: 0.75; }
+.info:hover { opacity: 1; }
+
+/* Leaflet popups pick up the app font */
+.leaflet-popup-content { font-family: inherit; font-size: 13px; line-height: 1.4; }

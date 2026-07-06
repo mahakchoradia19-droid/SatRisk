@@ -4,7 +4,9 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>GeoRisk Copilot — satellite flood risk for portfolios</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <link rel="stylesheet" href="/static/styles.css" />
+    <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   </head>
   <body>
     <main class="shell">
@@ -36,7 +38,10 @@
           <div><strong>Scan the portfolio</strong><br />Every asset gets a flood-risk score; the portfolio gets value-at-risk and expected annual loss.</div></div>
         <div class="howto-step"><span class="step-num">3</span>
           <div><strong>Monitor &amp; report</strong><br />Background re-scans raise alerts when risk changes; one click makes an underwriter-ready report.</div></div>
-        <button id="guided-demo" type="button">▶ Run the 30-second demo</button>
+        <div class="howto-cta">
+          <button id="guided-demo" type="button">▶ Run the 30-second demo</button>
+          <span class="hint">New here? This creates a sample portfolio and scans it so you can see the output.</span>
+        </div>
       </section>
 
       <nav class="tabs">
@@ -80,6 +85,10 @@
         <div id="pf-results" class="card hidden">
           <h2><span class="step-num">3</span> Portfolio risk — <span id="pf-results-name"></span></h2>
           <p class="explain" id="pf-scanned-at"></p>
+          <div id="pf-verdict" class="verdict"></div>
+          <div id="pf-mode-note" class="note hidden"></div>
+          <h3>Where your assets are <span class="hint">— each pin is an asset, colored by risk. Click a pin for details.</span></h3>
+          <div id="pf-map" class="map"></div>
           <div class="kpis" id="pf-kpis"></div>
           <h3>Risk distribution <span class="hint">— how many assets (and how much value) sit in each band</span></h3>
           <div id="pf-distribution" class="dist-bar"></div>
@@ -114,6 +123,8 @@
               <select id="dp-category"><option>warehouse</option><option>depot</option><option>hub</option><option>factory</option><option>branch</option><option>office</option></select></div>
             <div><label for="dp-date">Event date <span class="hint">analysis is centered here</span></label><input id="dp-date" type="date" value="2024-03-01" /></div>
           </div>
+          <div id="dp-map" class="map"></div>
+          <p class="hint">The blue box is the exact area that will be analyzed. Drag the marker or edit the fields to move it.</p>
           <div class="row">
             <button id="dp-run" type="button">Analyze with real satellite data</button>
             <span id="dp-progress" class="hint"></span>
@@ -124,7 +135,10 @@
           <div class="card">
             <div class="risk-banner" id="dp-risk-banner">
               <div><span class="risk-score" id="dp-score">—</span><span class="risk-level" id="dp-level"></span></div>
-              <div id="dp-reasons" class="risk-reasons"></div>
+              <div>
+                <div id="dp-verdict" class="verdict-inline"></div>
+                <div id="dp-reasons" class="risk-reasons"></div>
+              </div>
             </div>
           </div>
           <div class="card">

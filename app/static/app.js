@@ -13,7 +13,52 @@ wh-guwahati-01,Guwahati Riverside Warehouse,26.1445,91.7362,1.2,1800000,warehous
 const LEVEL_COLORS = { low: "#1e8e3e", moderate: "#f9ab00", high: "#e8710a", severe: "#d93025" };
 const LEVELS = ["severe", "high", "moderate", "low"];
 
+const VERDICTS = {
+  severe: "Severe flood exposure — treat as a decline-or-reprice case and inspect before committing.",
+  high: "High flood exposure — send for manual underwriting review before you lend, insure, or lease.",
+  moderate: "Moderate exposure — acceptable on standard terms, but keep it monitored.",
+  low: "Low exposure — no satellite-derived flood warning at this site.",
+};
+
 let selectedPortfolioId = null;
+const maps = {};
+
+function levelFromScore(score) {
+  if (score >= 80) return "severe";
+  if (score >= 60) return "high";
+  if (score >= 35) return "moderate";
+  return "low";
+}
+
+function verdictText(level, floodProbability) {
+  const base = VERDICTS[level] || "";
+  if (floodProbability !== null && floodProbability !== undefined) {
+    return `${base} Observed flooding in about ${Math.round(floodProbability * 100)}% of years on record.`;
+  }
+  return base;
+}
+
+function centroidOfAoi(aoi) {
+  try {
+    const ring = aoi.coordinates[0].slice(0, -1);
+    const lon = ring.reduce((sum, point) => sum + point[0], 0) / ring.length;
+    const lat = ring.reduce((sum, point) => sum + point[1], 0) / ring.length;
+    return [lat, lon];
+  } catch (_) { return null; }
+}
+
+/* Recreate a Leaflet map in `id`; returns null if Leaflet unavailable (offline). */
+function makeMap(id, center, zoom) {
+  if (!window.L) return null;
+  if (maps[id]) { maps[id].remove(); delete maps[id]; }
+  const map = window.L.map(id, { scrollWheelZoom: false }).setView(center, zoom);
+  window.L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 18, attribution: "© OpenStreetMap",
+  }).addTo(map);
+  maps[id] = map;
+  setTimeout(() => map.invalidateSize(), 60);
+  return map;
+}
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -57,8 +102,13 @@ function esc(text) {
   return div.innerHTML;
 }
 
-function kpi(value, label, color) {
-  return `<div class="kpi"><span class="kpi-value"${color ? ` style="color:${color}"` : ""}>${value}</span><span class="kpi-label">${label}</span></div>`;
+function info(tip) {
+  return ` <span class="info" title="${esc(tip)}">ⓘ</span>`;
+}
+
+function kpi(value, label, color, tip) {
+  const labelHtml = tip ? label + info(tip) : label;
+  return `<div class="kpi"><span class="kpi-value"${color ? ` style="color:${color}"` : ""}>${value}</span><span class="kpi-label">${labelHtml}</span></div>`;
 }
 
 function levelBadge(level) {
@@ -95,6 +145,7 @@ document.querySelectorAll(".tab").forEach((button) => {
     document.querySelectorAll(".tab-panel").forEach((panel) => panel.classList.add("hidden"));
     $(`tab-${button.dataset.tab}`).classList.remove("hidden");
     if (button.dataset.tab === "alerts") refreshAlertsTab();
+    if (button.dataset.tab === "deep") renderDeepMap();
   });
 });
 
@@ -200,12 +251,28 @@ function renderSnapshot(snapshot) {
     `Scanned ${String(snapshot.scanned_at || "").replace("T", " ").slice(0, 16)} in "${snapshot.analysis_mode}" mode. ` +
     "Value at risk = insured value of assets rated high or severe. Expected annual loss appears when live/deep scans supply flood probabilities.";
 
+  const weightedLevel = levelFromScore(Number(summary.value_weighted_risk_score) || 0);
+  const verdictEl = $("pf-verdict");
+  verdictEl.className = `verdict verdict-${weightedLevel}`;
+  verdictEl.innerHTML = `<strong>${weightedLevel.toUpperCase()} portfolio.</strong> ${esc(VERDICTS[weightedLevel])} ` +
+    `${money(summary.value_at_risk)} of ${money(summary.total_value)} sits in high or severe risk.`;
+
+  const modeNote = $("pf-mode-note");
+  if ((snapshot.analysis_mode || "demo") === "demo") {
+    modeNote.classList.remove("hidden");
+    modeNote.innerHTML = "This is a <strong>demo-mode</strong> scan: scores come from a repeatable synthetic model so the workflow is testable offline. " +
+      "For real, location-specific flood probabilities and money figures, run a single site in the <strong>Deep location analysis</strong> tab, " +
+      "or create a portfolio in <code>deep</code> mode.";
+  } else {
+    modeNote.classList.add("hidden");
+  }
+
   const eal = summary.portfolio_expected_annual_loss || 0;
   $("pf-kpis").innerHTML = [
-    kpi(money(summary.total_value), "Total insured value"),
-    kpi(money(summary.value_at_risk), `Value at high/severe risk (${pct(summary.value_at_risk_ratio)})`, LEVEL_COLORS.severe),
-    kpi(String(summary.value_weighted_risk_score ?? "—"), "Value-weighted risk score (0–100)"),
-    kpi(eal ? money(eal) : "—", "Expected annual loss (live/deep scans)"),
+    kpi(money(summary.total_value), "Total insured value", null, "Sum of the value column across all assets in this portfolio."),
+    kpi(money(summary.value_at_risk), `Value at high/severe risk (${pct(summary.value_at_risk_ratio)})`, LEVEL_COLORS.severe, "Combined value of every asset rated high or severe — the exposure you'd most want to act on."),
+    kpi(String(summary.value_weighted_risk_score ?? "—"), "Value-weighted risk score (0–100)", null, "Average risk score across assets, weighted by value, so a risky high-value site moves it more than a risky cheap one."),
+    kpi(eal ? money(eal) : "—", "Expected annual loss", null, "Sum of each asset's expected yearly flood loss. Populated by live/deep scans that measure real flood probability."),
   ].join("");
 
   const counts = summary.risk_level_counts || {};
@@ -238,6 +305,39 @@ function renderSnapshot(snapshot) {
   $("pf-failures").textContent = failures.length
     ? `${failures.length} asset(s) could not be analyzed: ${failures.map((f) => f.asset_id).join(", ")}`
     : "";
+
+  renderPortfolioMap(snapshot);
+}
+
+async function renderPortfolioMap(snapshot) {
+  if (!window.L) { $("pf-map").innerHTML = '<p class="hint">Map needs internet access to load; the numbers above are unaffected.</p>'; return; }
+  let scoreById = {};
+  (snapshot.assets || []).forEach((asset) => { scoreById[asset.asset_id] = asset; });
+  let detail;
+  try { detail = await api(`/api/portfolios/${snapshot.portfolio_id}`); } catch (_) { return; }
+
+  const map = makeMap("pf-map", [22, 79], 4);
+  if (!map) return;
+  const bounds = [];
+  (detail.assets || []).forEach((asset) => {
+    const center = centroidOfAoi(asset.aoi);
+    if (!center) return;
+    const scored = scoreById[asset.asset_id] || {};
+    const level = scored.risk_level || "low";
+    const color = LEVEL_COLORS[level] || "#5f6368";
+    const marker = window.L.circleMarker(center, {
+      radius: 9, color: "#fff", weight: 2, fillColor: color, fillOpacity: 0.9,
+    }).addTo(map);
+    marker.bindPopup(
+      `<strong>${esc(asset.asset_name)}</strong><br />` +
+      `Risk score: <strong>${scored.risk_score ?? "—"}</strong> (${String(level).toUpperCase()})<br />` +
+      `Value: ${money(asset.value)}` +
+      (scored.expected_annual_loss != null ? `<br />Expected annual loss: ${money(scored.expected_annual_loss)}` : "") +
+      `<br /><span style="color:#5f6b76">${esc(VERDICTS[level] || "")}</span>`
+    );
+    bounds.push(center);
+  });
+  if (bounds.length) map.fitBounds(bounds, { padding: [40, 40], maxZoom: 9 });
 }
 
 async function reportPortfolio(id, button) {
@@ -297,6 +397,34 @@ $("guided-demo").addEventListener("click", async () => {
 
 let lastDeepAssetId = null;
 
+function deepAoiRectangle() {
+  const lat = Number($("dp-lat").value);
+  const lon = Number($("dp-lon").value);
+  const buffer = Number($("dp-buffer").value) || 1.0;
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  const latDelta = buffer / 111.32;
+  const lonDelta = buffer / (111.32 * Math.max(0.1, Math.abs(Math.cos((lat * Math.PI) / 180))));
+  return { lat, lon, bounds: [[lat - latDelta, lon - lonDelta], [lat + latDelta, lon + lonDelta]] };
+}
+
+function renderDeepMap() {
+  const aoi = deepAoiRectangle();
+  if (!aoi || !window.L) return;
+  const map = makeMap("dp-map", [aoi.lat, aoi.lon], 12);
+  if (!map) return;
+  const marker = window.L.marker([aoi.lat, aoi.lon], { draggable: true }).addTo(map);
+  const rect = window.L.rectangle(aoi.bounds, { color: "#1a73e8", weight: 2, fillOpacity: 0.08 }).addTo(map);
+  map.fitBounds(aoi.bounds, { padding: [30, 30], maxZoom: 14 });
+  marker.on("dragend", () => {
+    const position = marker.getLatLng();
+    $("dp-lat").value = position.lat.toFixed(4);
+    $("dp-lon").value = position.lng.toFixed(4);
+    renderDeepMap();
+  });
+}
+
+["dp-lat", "dp-lon", "dp-buffer"].forEach((id) => $(id).addEventListener("change", renderDeepMap));
+
 $("dp-run").addEventListener("click", async () => {
   const button = $("dp-run");
   const progress = $("dp-progress");
@@ -348,6 +476,8 @@ function renderDeep(analysis) {
   $("dp-level").textContent = String(risk.level || "").toUpperCase();
   $("dp-risk-banner").style.borderColor = color;
   $("dp-level").style.color = color;
+  const floodProbability = (analysis.flood_frequency || {}).empirical_annual_flood_probability;
+  $("dp-verdict").textContent = verdictText(risk.level, floodProbability);
   $("dp-reasons").innerHTML = (risk.main_reasons || []).map((reason) => `<div>• ${esc(reason)}</div>`).join("");
 
   $("dp-findings").innerHTML = (analysis.findings || []).map((finding, index) =>
