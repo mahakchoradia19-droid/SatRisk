@@ -3,9 +3,11 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any, Callable
 
+from app.analytics.accumulation import build_accumulation
 from app.pipeline.analysis import run_asset_risk_analysis
 from app.portfolio.models import Portfolio, PortfolioAsset
 from app.portfolio.store import PortfolioStore, portfolio_store
+from app.utils.geo import centroid_from_polygon
 
 RISK_LEVEL_ORDER = ["low", "moderate", "high", "severe"]
 
@@ -84,6 +86,7 @@ def summarize_portfolio(
         "value_weighted_risk_score": round(weighted_score, 2),
         "risk_level_counts": level_counts,
         "value_by_risk_level": {level: round(value, 2) for level, value in value_by_level.items()},
+        "accumulation": build_accumulation(asset_results),
         "top_risks": [
             {
                 "asset_id": item["asset_id"],
@@ -91,6 +94,7 @@ def summarize_portfolio(
                 "risk_score": item["risk_score"],
                 "risk_level": item["risk_level"],
                 "value": item["value"],
+                "region": item.get("region"),
             }
             for item in top_risks
         ],
@@ -186,11 +190,17 @@ def _asset_request(asset: PortfolioAsset, analysis_mode: str) -> dict[str, Any]:
 def _asset_result(asset: PortfolioAsset, analysis: dict[str, Any]) -> dict[str, Any]:
     risk = analysis.get("risk", {})
     decision = analysis.get("decision", {})
+    asset_block = analysis.get("asset", {})
+    geo = analysis.get("geo_context", {})
+    lon, lat = centroid_from_polygon(asset.aoi)
     return {
         "asset_id": asset.asset_id,
         "asset_name": asset.asset_name,
         "category": asset.category,
         "value": asset.value,
+        "latitude": asset_block.get("latitude", round(lat, 5)),
+        "longitude": asset_block.get("longitude", round(lon, 5)),
+        "region": geo.get("nearest_region"),
         "risk_score": risk.get("score", 0),
         "risk_level": risk.get("level", "unknown"),
         "main_reasons": risk.get("main_reasons", []),

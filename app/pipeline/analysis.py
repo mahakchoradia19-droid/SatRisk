@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+from app.analytics.geo_prior import flood_susceptibility
 from app.models.analysis_models import AnalysisRequest, parse_analysis_request
 from app.pipeline.demo_data import make_demo_rasters
 from app.pipeline.raster_math import (
@@ -15,7 +16,7 @@ from app.pipeline.raster_math import (
 from app.pipeline.risk import calculate_risk_score
 from app.pipeline.vectorize import mask_to_features
 from app.rag.simple_rag import explain_risk
-from app.utils.geo import feature_collection, validate_polygon
+from app.utils.geo import centroid_from_polygon, feature_collection, validate_polygon
 
 
 def run_asset_risk_analysis(payload: dict[str, Any] | AnalysisRequest) -> dict[str, Any]:
@@ -28,7 +29,9 @@ def run_asset_risk_analysis(payload: dict[str, Any] | AnalysisRequest) -> dict[s
             "foundation, or use /api/satellite/search to discover live scenes first."
         )
 
-    rasters = make_demo_rasters(request.aoi)
+    lon, lat = centroid_from_polygon(request.aoi)
+    geo = flood_susceptibility(lat, lon)
+    rasters = make_demo_rasters(request.aoi, susceptibility=float(geo["susceptibility"]))
     before_water = classify_water(rasters.before_water_index, request.parameters.water_threshold)
     after_water = classify_water(rasters.after_water_index, request.parameters.water_threshold)
     current_water = keep_components_at_least(
@@ -128,6 +131,14 @@ def run_asset_risk_analysis(payload: dict[str, Any] | AnalysisRequest) -> dict[s
             "asset_id": request.asset_id,
             "asset_name": request.asset_name,
             "analysis_mode": request.analysis_mode,
+            "latitude": round(lat, 5),
+            "longitude": round(lon, 5),
+        },
+        "geo_context": {
+            "flood_susceptibility": geo["susceptibility"],
+            "susceptibility_band": geo["band"],
+            "nearest_region": geo["nearest_region"],
+            "dominant_driver": geo["dominant_driver"],
         },
         "run": {
             "generated_at": datetime.now(UTC).isoformat(),

@@ -90,12 +90,27 @@
           <h3>Where your assets are <span class="hint">— each pin is an asset, colored by risk. Click a pin for details.</span></h3>
           <div id="pf-map" class="map"></div>
           <div class="kpis" id="pf-kpis"></div>
+
+          <div id="pf-accumulation" class="intel-card hidden">
+            <h3>Accumulation intelligence <span class="hint">— the exposure that hits all at once, not asset by asset</span></h3>
+            <p class="explain">A single monsoon or cyclone floods a whole region together, so nearby assets are correlated risk. This is what a reinsurance or accumulation desk underwrites — and it is invisible to per-asset scores.</p>
+            <div class="kpis" id="pf-accum-kpis"></div>
+            <div id="pf-accum-verdict" class="verdict"></div>
+            <details id="pf-accum-details">
+              <summary>Flood-region clusters (value grouped by where a single event would strike)</summary>
+              <table class="table" id="pf-accum-table">
+                <thead><tr><th>Flood region</th><th class="num">Assets</th><th class="num">Value</th><th class="num">Single-event PML</th><th>Worst asset</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </details>
+          </div>
+
           <h3>Risk distribution <span class="hint">— how many assets (and how much value) sit in each band</span></h3>
           <div id="pf-distribution" class="dist-bar"></div>
           <div id="pf-dist-legend" class="legend-row"></div>
           <h3>Highest-risk assets <span class="hint">— where to send attention first</span></h3>
           <table class="table" id="pf-top-table">
-            <thead><tr><th>Asset</th><th>Category</th><th class="num">Value</th><th class="num">Score</th><th>Level</th><th class="num">P(flood)/yr</th><th class="num">Expected loss/yr</th></tr></thead>
+            <thead><tr><th>Asset</th><th>Category</th><th>Flood region</th><th class="num">Value</th><th class="num">Score</th><th>Level</th><th class="num">P(flood)/yr</th><th class="num">Expected loss/yr</th></tr></thead>
             <tbody></tbody>
           </table>
           <p id="pf-failures" class="hint"></p>

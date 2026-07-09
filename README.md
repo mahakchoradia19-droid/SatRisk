@@ -40,6 +40,34 @@ analysis with portfolio-level aggregation: total value at risk, value-weighted
 risk score, risk distribution, and the top-risk assets ranked. One failed asset
 never sinks the batch — failures are collected and reported alongside results.
 
+### Accumulation intelligence — the exposure that hits all at once
+Per-asset scores answer "does this site flood?" An insurer with a book of
+assets needs the next question: *how much of my value floods at the same time?*
+A single monsoon or cyclone floods a whole region together, so geographically
+clustered assets are correlated risk. Every portfolio scan now computes:
+
+- **Flood-region clusters** — assets grouped by proximity (a single event's
+  footprint), each labelled with its region.
+- **Single-event PML** — the modelled loss if the single worst-exposed cluster
+  floods together, weighted by each asset's risk level. This is the number a
+  reinsurance or accumulation desk underwrites against, and it is invisible to
+  per-asset scoring.
+- **Concentration index** — a Herfindahl index of value by flood region, so a
+  book piled into one delta reads differently from one spread across the country.
+
+The dashboard surfaces this as an intelligence card and draws the worst
+accumulation cluster on the map.
+
+### Geography-aware demo mode
+The no-credential demo is keyed to real flood geography: a deterministic,
+offline susceptibility prior built from India's documented flood zones
+(Brahmaputra and Ganges systems, the Bihar plains, the Mumbai/Chennai/Kerala
+/Odisha coasts) plus a global tropical/coastal fallback. A delta warehouse
+reads high, an inland plateau site reads low — so the demo tells a true story
+and the map lights up green→red instead of a uniform wall. The live and deep
+pipelines still derive risk from real imagery; the prior only shapes the
+offline demo and names regions.
+
 ### Deep single-site analysis — real pixels, not proxies
 `POST /api/analyze/deep` works entirely from real Sentinel-2 imagery of the
 exact location:

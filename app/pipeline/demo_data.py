@@ -4,7 +4,13 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from app.utils.geo import GeoJsonPolygon, bbox_from_polygon, stable_seed_from_aoi
+from app.analytics.geo_prior import flood_susceptibility
+from app.utils.geo import (
+    GeoJsonPolygon,
+    bbox_from_polygon,
+    centroid_from_polygon,
+    stable_seed_from_aoi,
+)
 
 
 @dataclass(frozen=True)
@@ -27,10 +33,31 @@ def _gaussian(x_grid: np.ndarray, y_grid: np.ndarray, x0: float, y0: float, spre
     return np.exp(-distance)
 
 
-def make_demo_rasters(aoi: GeoJsonPolygon, grid_size: int = 72) -> DemoRasterBundle:
+def make_demo_rasters(
+    aoi: GeoJsonPolygon,
+    grid_size: int = 72,
+    susceptibility: float | None = None,
+) -> DemoRasterBundle:
+    """Build synthetic-but-geography-aware raster layers for the AOI.
+
+    ``susceptibility`` in [0,1] (a flood-geography prior; derived from the AOI
+    centroid when not supplied) scales the flood, rainfall, and low-lying
+    drivers so a delta/coastal location produces materially more new water than
+    an inland plateau — which is what makes demo risk scores vary by place
+    instead of collapsing onto one value.
+    """
     bbox = bbox_from_polygon(aoi)
     seed = stable_seed_from_aoi(aoi)
     rng = np.random.default_rng(seed)
+
+    if susceptibility is None:
+        lon, lat = centroid_from_polygon(aoi)
+        susceptibility = float(flood_susceptibility(lat, lon)["susceptibility"])
+    susceptibility = min(1.0, max(0.0, susceptibility))
+    # Flood drivers scale from ~0.35x (dry inland) to ~1.5x (high-susceptibility
+    # delta/coast); the pond/river baseline gets a gentler lift.
+    flood_gain = 0.35 + 1.15 * susceptibility
+    baseline_gain = 0.6 + 0.7 * susceptibility
 
     axis = np.linspace(0, 1, grid_size)
     x_grid, y_grid = np.meshgrid(axis, axis)
@@ -38,11 +65,11 @@ def make_demo_rasters(aoi: GeoJsonPolygon, grid_size: int = 72) -> DemoRasterBun
     river = _gaussian(x_grid, y_grid, 0.18, 0.55, 0.010)
     pond = _gaussian(x_grid, y_grid, 0.72, 0.72, 0.016)
     old_water_noise = rng.normal(0, 0.035, size=(grid_size, grid_size))
-    before_water = np.clip(0.18 + 0.54 * river + 0.28 * pond + old_water_noise, 0, 1)
+    before_water = np.clip(0.18 + baseline_gain * (0.54 * river + 0.28 * pond) + old_water_noise, 0, 1)
 
-    lowland = np.clip(1.0 - y_grid + 0.14 * np.sin(10 * x_grid), 0, 1)
-    storm_water = _gaussian(x_grid, y_grid, 0.53, 0.42, 0.035)
-    drainage_backflow = _gaussian(x_grid, y_grid, 0.36, 0.48, 0.018)
+    lowland = np.clip((1.0 - y_grid + 0.14 * np.sin(10 * x_grid)) * (0.5 + 0.6 * susceptibility), 0, 1)
+    storm_water = flood_gain * _gaussian(x_grid, y_grid, 0.53, 0.42, 0.035)
+    drainage_backflow = flood_gain * _gaussian(x_grid, y_grid, 0.36, 0.48, 0.018)
     after_noise = rng.normal(0, 0.025, size=(grid_size, grid_size))
     after_water = np.clip(
         before_water

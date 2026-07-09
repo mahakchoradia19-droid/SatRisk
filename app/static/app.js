@@ -5,10 +5,13 @@ const $ = (id) => document.getElementById(id);
 
 const EXAMPLE_CSV = `asset_id,asset_name,latitude,longitude,buffer_km,value,category
 wh-mumbai-01,Mumbai Bhiwandi Warehouse,19.2967,73.0631,1.5,2500000,warehouse
+br-mumbai-02,Mumbai Kurla Branch,19.0726,72.8845,0.8,900000,branch
 wh-chennai-01,Chennai Ennore Depot,13.2146,80.3204,1.0,1200000,depot
 wh-kolkata-01,Kolkata Howrah Hub,22.5958,88.2636,2.0,3400000,hub
-br-mumbai-02,Mumbai Kurla Branch,19.0726,72.8845,0.8,900000,branch
-wh-guwahati-01,Guwahati Riverside Warehouse,26.1445,91.7362,1.2,1800000,warehouse`;
+wh-guwahati-01,Guwahati Riverside Warehouse,26.1445,91.7362,1.2,1800000,warehouse
+wh-bengaluru-01,Bengaluru Plateau DC,12.9716,77.5946,1.5,4100000,hub
+br-jaipur-01,Jaipur Dry-Zone Branch,26.9124,75.7873,0.8,700000,branch
+wh-nagpur-01,Nagpur Inland Warehouse,21.1458,79.0882,1.2,1500000,warehouse`;
 
 const LEVEL_COLORS = { low: "#1e8e3e", moderate: "#f9ab00", high: "#e8710a", severe: "#d93025" };
 const LEVELS = ["severe", "high", "moderate", "low"];
@@ -260,12 +263,13 @@ function renderSnapshot(snapshot) {
   const modeNote = $("pf-mode-note");
   if ((snapshot.analysis_mode || "demo") === "demo") {
     modeNote.classList.remove("hidden");
-    modeNote.innerHTML = "This is a <strong>demo-mode</strong> scan: scores come from a repeatable synthetic model so the workflow is testable offline. " +
-      "For real, location-specific flood probabilities and money figures, run a single site in the <strong>Deep location analysis</strong> tab, " +
-      "or create a portfolio in <code>deep</code> mode.";
+    modeNote.innerHTML = "This is a <strong>demo-mode</strong> scan: scores come from a repeatable, geography-aware model keyed to each location's real flood exposure (river deltas and low coasts read high; inland plateaus read low), so the workflow is fully testable offline. " +
+      "For measured, per-site flood probabilities from actual satellite imagery, run a location in the <strong>Deep location analysis</strong> tab, or create a portfolio in <code>deep</code> mode.";
   } else {
     modeNote.classList.add("hidden");
   }
+
+  renderAccumulation(summary.accumulation);
 
   const eal = summary.portfolio_expected_annual_loss || 0;
   $("pf-kpis").innerHTML = [
@@ -291,6 +295,7 @@ function renderSnapshot(snapshot) {
     return `<tr>
       <td>${esc(item.asset_name)}<div class="hint">${esc(item.asset_id)}</div></td>
       <td>${esc(full.category || "—")}</td>
+      <td>${esc(item.region || full.region || "—")}</td>
       <td class="num">${money(item.value)}</td>
       <td class="num">${item.risk_score}</td>
       <td>${levelBadge(item.risk_level)}</td>
@@ -299,7 +304,7 @@ function renderSnapshot(snapshot) {
     </tr>`;
   }).join("");
   $("pf-top-table").querySelector("tbody").innerHTML =
-    rows || '<tr><td colspan="7" class="hint">Run a scan to populate.</td></tr>';
+    rows || '<tr><td colspan="8" class="hint">Run a scan to populate.</td></tr>';
 
   const failures = snapshot.failures || [];
   $("pf-failures").textContent = failures.length
@@ -307,6 +312,38 @@ function renderSnapshot(snapshot) {
     : "";
 
   renderPortfolioMap(snapshot);
+}
+
+function renderAccumulation(accumulation) {
+  const card = $("pf-accumulation");
+  if (!accumulation || !accumulation.available) { card.classList.add("hidden"); return; }
+  card.classList.remove("hidden");
+
+  const worst = accumulation.worst_cluster || {};
+  $("pf-accum-kpis").innerHTML = [
+    kpi(money(accumulation.single_event_pml), `Single-event PML (${pct(accumulation.single_event_pml_ratio)} of book)`, LEVEL_COLORS.severe,
+      "Probable maximum loss if the single worst-exposed flood region floods all at once — the correlated exposure a per-asset view misses."),
+    kpi(esc(worst.region || "—"), `Largest accumulation (${worst.asset_count || 0} asset${worst.asset_count === 1 ? "" : "s"}, ${pct(worst.value_share)} of value)`, null,
+      "The flood region holding the most single-event loss. One event here drives the portfolio's worst day."),
+    kpi(String(accumulation.cluster_count ?? "—"), "Flood regions the book spans", null,
+      "Distinct flood clusters. More regions = more diversification of correlated flood risk."),
+    kpi(accumulation.concentration_index != null ? accumulation.concentration_index.toFixed(2) : "—", "Concentration index (0–1)", null,
+      "Herfindahl index of value by flood region. Near 0 = spread across many regions; near 1 = piled into one."),
+  ].join("");
+
+  const concLevel = accumulation.concentration_index >= 0.5 ? "severe" : accumulation.concentration_index >= 0.25 ? "high" : "low";
+  const verdictEl = $("pf-accum-verdict");
+  verdictEl.className = `verdict verdict-${concLevel}`;
+  verdictEl.innerHTML = `<strong>${esc(accumulation.concentration_verdict)}.</strong> ${esc(accumulation.interpretation || "")}`;
+
+  const rows = (accumulation.clusters || []).map((cluster) => `<tr>
+    <td>${esc(cluster.region)}</td>
+    <td class="num">${cluster.asset_count}</td>
+    <td class="num">${money(cluster.value)}</td>
+    <td class="num">${money(cluster.single_event_pml)}</td>
+    <td>${levelBadge(cluster.max_risk_level)}</td>
+  </tr>`).join("");
+  $("pf-accum-table").querySelector("tbody").innerHTML = rows;
 }
 
 async function renderPortfolioMap(snapshot) {
@@ -337,7 +374,28 @@ async function renderPortfolioMap(snapshot) {
     );
     bounds.push(center);
   });
+
+  // Highlight the worst accumulation cluster — the region a single event hits hardest.
+  const accumulation = (snapshot.summary || {}).accumulation;
+  const worst = accumulation && accumulation.available ? worstClusterCentroid(accumulation) : null;
+  if (worst) {
+    window.L.circle([worst.latitude, worst.longitude], {
+      radius: (accumulation.cluster_radius_km || 75) * 1000,
+      color: LEVEL_COLORS.severe, weight: 2, dashArray: "6 5", fillColor: LEVEL_COLORS.severe, fillOpacity: 0.08,
+    }).addTo(map).bindPopup(
+      `<strong>Largest accumulation: ${esc(accumulation.worst_cluster.region)}</strong><br />` +
+      `Single-event PML: ${money(accumulation.single_event_pml)}<br />` +
+      `<span style="color:#5f6b76">If this region floods at once, this is the modelled loss.</span>`
+    );
+    bounds.push([worst.latitude, worst.longitude]);
+  }
   if (bounds.length) map.fitBounds(bounds, { padding: [40, 40], maxZoom: 9 });
+}
+
+function worstClusterCentroid(accumulation) {
+  const region = (accumulation.worst_cluster || {}).region;
+  const match = (accumulation.clusters || []).find((cluster) => cluster.region === region);
+  return match ? match.centroid : null;
 }
 
 async function reportPortfolio(id, button) {
