@@ -636,7 +636,7 @@ def _compose_local_narrative(brief: dict[str, Any]) -> str:
         "",
         (
             "*This report was generated from direct satellite observation of the site (Sentinel-2 "
-            "archive, Copernicus GLO-30 elevation) by GeoRisk Copilot. It is a screening "
+            "archive, Copernicus GLO-30 elevation) by SatRisk. It is a screening "
             "instrument: it makes the flood question empirical, and it makes its own assumptions "
             "auditable.*"
         ),

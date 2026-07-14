@@ -14,10 +14,10 @@ def make_qgis_project_xml(analysis: dict[str, Any], geojson_path: str | Path) ->
     geojson_absolute_path = escape(str(Path(geojson_path).resolve()))
 
     return f"""<!DOCTYPE qgis PUBLIC 'http://mrcc.com/qgis.dtd' 'SYSTEM'>
-<qgis version="3.34" projectname="GeoRisk - {asset_name}">
-  <title>GeoRisk - {asset_name}</title>
+<qgis version="3.34" projectname="SatRisk - {asset_name}">
+  <title>SatRisk - {asset_name}</title>
   <layer-tree-group name="" checked="Qt::Checked" expanded="1">
-    <layer-tree-layer name="GeoRisk vector layers - {risk_level} risk" checked="Qt::Checked" expanded="1" source="{geojson_absolute_path}" providerKey="ogr" />
+    <layer-tree-layer name="SatRisk vector layers - {risk_level} risk" checked="Qt::Checked" expanded="1" source="{geojson_absolute_path}" providerKey="ogr" />
   </layer-tree-group>
   <projectMetadata>
     <identifier>{escape(analysis["asset"]["asset_id"])}</identifier>
@@ -28,7 +28,7 @@ def make_qgis_project_xml(analysis: dict[str, Any], geojson_path: str | Path) ->
   </mapcanvas>
   <projectlayers>
     <maplayer type="vector" geometry="Polygon" hasScaleBasedVisibilityFlag="0" minScale="100000000" maxScale="0">
-      <id>georisk_vector_layers</id>
+      <id>satrisk_vector_layers</id>
       <datasource>{geojson_absolute_path}</datasource>
       <keywordList>
         <value>flood</value>
@@ -37,7 +37,7 @@ def make_qgis_project_xml(analysis: dict[str, Any], geojson_path: str | Path) ->
         <value>asset-risk</value>
         <value>satellite</value>
       </keywordList>
-      <layername>GeoRisk vector layers - {risk_level} risk</layername>
+      <layername>SatRisk vector layers - {risk_level} risk</layername>
       <srs>
         <spatialrefsys>
           <authid>EPSG:4326</authid>

@@ -85,7 +85,7 @@ class JobManager:
 
         if celery_app is not None:
             async_result = celery_app.send_task(
-                "georisk.run_job", args=[job_type, payload], task_id=job.job_id
+                "satrisk.run_job", args=[job_type, payload], task_id=job.job_id
             )
             job.metadata["backend"] = "celery"
             job.metadata["celery_task_id"] = async_result.id

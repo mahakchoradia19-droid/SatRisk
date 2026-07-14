@@ -43,7 +43,7 @@ class AppSettings:
 
 def get_settings() -> AppSettings:
     return AppSettings(
-        app_name=os.getenv("APP_NAME", "GeoRisk Copilot"),
+        app_name=os.getenv("APP_NAME", "SatRisk"),
         app_env=os.getenv("APP_ENV", "local"),
         api_key=_none_if_blank(os.getenv("API_KEY")),
         enable_postgis=_bool_env("ENABLE_POSTGIS", default=False),

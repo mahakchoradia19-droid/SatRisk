@@ -429,7 +429,7 @@ class DemoHandler(BaseHTTPRequestHandler):
 
 def main() -> None:
     server = ThreadingHTTPServer(("127.0.0.1", 8000), DemoHandler)
-    print("GeoRisk Copilot demo server running at http://127.0.0.1:8000")
+    print("SatRisk demo server running at http://127.0.0.1:8000")
     print("Press Ctrl+C to stop.")
     server.serve_forever()
 

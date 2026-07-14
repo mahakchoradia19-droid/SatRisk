@@ -49,7 +49,7 @@ def _require_key(x_api_key: str | None) -> None:
 def health() -> dict[str, Any]:
     return {
         "status": "ok",
-        "app": os.getenv("APP_NAME", "GeoRisk Copilot"),
+        "app": os.getenv("APP_NAME", "SatRisk"),
         "auth": auth_status(),
     }
 

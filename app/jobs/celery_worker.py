@@ -21,7 +21,7 @@ from typing import Any
 from app.config.settings import get_settings
 from app.jobs.registry import run_registered_job
 
-TASK_NAME = "georisk.run_job"
+TASK_NAME = "satrisk.run_job"
 
 
 def create_celery_app():
@@ -35,7 +35,7 @@ def create_celery_app():
         return None
 
     app = Celery(
-        "georisk",
+        "satrisk",
         broker=settings.celery_broker_url,
         backend=settings.celery_result_backend or "rpc://",
     )

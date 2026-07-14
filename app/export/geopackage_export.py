@@ -24,11 +24,11 @@ def save_geopackage_export(analysis: dict[str, Any], output_dir: str | Path = "e
         frame = gpd.GeoDataFrame.from_features(geojson["features"], crs="EPSG:4326")
     else:
         frame = gpd.GeoDataFrame(geometry=gpd.GeoSeries([], crs="EPSG:4326"))
-    frame.to_file(file_path, layer="georisk_layers", driver="GPKG")
+    frame.to_file(file_path, layer="satrisk_layers", driver="GPKG")
     return file_path
 
 
 def geopackage_file_name(asset_id: str) -> str:
     safe_asset_id = "".join(char if char.isalnum() or char in {"-", "_"} else "-" for char in asset_id)
     timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    return f"{safe_asset_id}_georisk_layers_{timestamp}.gpkg"
+    return f"{safe_asset_id}_satrisk_layers_{timestamp}.gpkg"

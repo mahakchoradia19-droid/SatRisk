@@ -46,7 +46,10 @@ class TenantRegistryTests(unittest.TestCase):
 
     def test_registry_persists_hashed_keys_only(self) -> None:
         created = self.registry.create_org("Persist Co")
-        raw = (self._tmp.name and open(f"{self._tmp.name}/tenants.json", encoding="utf-8").read()) or ""
+        raw = ""
+        if self._tmp.name:
+            with open(f"{self._tmp.name}/tenants.json", encoding="utf-8") as f:
+                raw = f.read()
         self.assertNotIn(created["api_key"], raw)
         reloaded = TenantRegistry(data_dir=self._tmp.name)
         self.assertIsNotNone(reloaded.resolve_key(created["api_key"]))

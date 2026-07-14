@@ -27,7 +27,7 @@ def analysis_to_geojson(analysis: dict[str, Any]) -> dict[str, Any]:
 
     return {
         "type": "FeatureCollection",
-        "name": f"{analysis['asset']['asset_id']}_georisk_layers",
+        "name": f"{analysis['asset']['asset_id']}_satrisk_layers",
         "metadata": {
             "asset": analysis["asset"],
             "risk": analysis["risk"],
@@ -38,7 +38,7 @@ def analysis_to_geojson(analysis: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def export_file_name(asset_id: str, suffix: str = "georisk_vectors") -> str:
+def export_file_name(asset_id: str, suffix: str = "satrisk_vectors") -> str:
     safe_asset_id = "".join(char if char.isalnum() or char in {"-", "_"} else "-" for char in asset_id)
     timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     return f"{safe_asset_id}_{suffix}_{timestamp}.geojson"

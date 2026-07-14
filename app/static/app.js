@@ -1,4 +1,4 @@
-/* GeoRisk Copilot dashboard — vanilla JS, no build step. */
+/* SatRisk dashboard — vanilla JS, no build step. */
 "use strict";
 
 const $ = (id) => document.getElementById(id);
@@ -66,7 +66,7 @@ function makeMap(id, center, zoom) {
 /* ------------------------------------------------------------------ helpers */
 
 function apiKey() {
-  return localStorage.getItem("georisk_api_key") || "";
+  return localStorage.getItem("satrisk_api_key") || "";
 }
 
 async function api(path, options = {}) {
@@ -155,7 +155,7 @@ document.querySelectorAll(".tab").forEach((button) => {
 $("toggle-settings").addEventListener("click", () => $("settings").classList.toggle("hidden"));
 $("api-key").value = apiKey();
 $("api-key").addEventListener("change", () => {
-  localStorage.setItem("georisk_api_key", $("api-key").value.trim());
+  localStorage.setItem("satrisk_api_key", $("api-key").value.trim());
   checkConnection();
 });
 

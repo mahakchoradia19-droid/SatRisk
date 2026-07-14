@@ -1,10 +1,10 @@
-# GeoRisk Copilot
+# SatRisk
 
 **Satellite flood-risk intelligence for the people who carry the risk.**
 
 Before a bank lends against a warehouse, an insurer prices a policy, or a
 logistics company signs a ten-year lease, one question matters more than any
-map: *does this specific piece of ground actually flood?* GeoRisk Copilot
+map: *does this specific piece of ground actually flood?* SatRisk
 answers it empirically — by looking at a decade of real satellite observations
 of the exact site — and translates what it sees into risk scores, expected
 losses, and written reports a committee can act on.
@@ -24,7 +24,7 @@ sub-20-metre satellite imagery that has photographed every site on Earth
 every few days since 2015 — and almost nobody underwriting property risk
 looks at it.
 
-GeoRisk Copilot closes that gap:
+SatRisk closes that gap:
 
 - **Banks** can check collateral before lending against it.
 - **Insurers** can price flood cover from observed frequency, not zone averages.

@@ -21,7 +21,7 @@ from app.portfolio.store import portfolio_store
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 app = FastAPI(
-    title="GeoRisk Copilot",
+    title="SatRisk",
     version="0.1.0",
     description=(
         "API-first platform that converts satellite-like raster signals into flood, built-up, "
