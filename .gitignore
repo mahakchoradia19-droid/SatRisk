@@ -16,3 +16,6 @@ downloads/
 *.tif
 *.tiff
 *.sqlite
+
+# local editor/agent config
+.claude/

@@ -109,13 +109,15 @@ to any webhook (Slack, an internal service).
 - **Underwriter reports** — decision-grade HTML (zero extra dependencies) and
   PDF (with `reportlab`), embedding the actual satellite images, the historical
   timeline, and the reasoning.
-- **Narrative reports** — a 1,800–3,000-word written assessment in professional
-  prose, structured for an underwriting committee: executive summary, evidence,
-  terrain, financial interpretation, limitations, recommendation. When a free
-  **Gemini API key** is configured the wording is done by Gemini under strict
-  instructions to use only the analysis facts; with no key, a built-in composer
-  writes the same report offline. Either way, every number traces back to the
-  pipeline — the model words the report, it does not make the risk calls.
+- **Narrative reports** — a written assessment structured for an underwriting
+  committee: executive summary, evidence, terrain, financial interpretation,
+  limitations, recommendation. With no API key a built-in composer writes it
+  offline and you get roughly 900 words. With a **Gemini API key** configured
+  the wording is done by Gemini under strict instructions to use only the
+  analysis facts, and the reports run longer — the prompt asks for 1,800–3,000
+  words and the result is accepted only if it clears 600. Either way every
+  number traces back to the pipeline; the model words the report, it does not
+  make the risk calls.
 
 ### A dashboard that explains itself
 The web UI at `/` walks through the whole workflow: paste assets, scan, see
@@ -189,8 +191,8 @@ python3 scripts/check_production_stack.py
 
 ## Memory & capacity guardrails
 
-Deep scans stream real satellite data, and the server is engineered so that no
-combination of requests can OOM it:
+Deep scans stream real satellite data, so the raster path — which is where the
+memory actually goes — is bounded at every step:
 
 - **Windowed, decimated raster reads** — every band is fetched as a windowed
   COG request decimated to at most `RASTER_WINDOW_MAX_SIZE`² pixels
@@ -216,6 +218,12 @@ combination of requests can OOM it:
 
 Live capacity — active scans, queue depth, backend in use — is visible at
 `GET /api/monitoring/status` under `capacity`.
+
+What is *not* bounded: completed analyses are kept in an in-process dict that
+has no size limit, and each one holds base64 PNGs of the imagery. Job results
+are capped, these are not. A long-running single process that serves enough
+distinct analyses will grow until it is restarted. Moving that store to Redis
+or disk is the next thing on the list.
 
 ---
 
@@ -299,7 +307,7 @@ Platform (portfolios, monitoring, reports, tenants):
   `POST /api/alerts/{id}/ack`
 - `POST /api/reports/asset` (`format`: `html` | `pdf`) ·
   `POST /api/reports/portfolio/{id}` ·
-  `POST /api/reports/narrative` (1,800–3,000-word written report; Gemini or offline) ·
+  `POST /api/reports/narrative` (written report; ~900 words offline, longer with Gemini) ·
   `GET /api/reports/support`
 - `GET /api/plans` · `GET /api/usage`
 - Admin: `POST /api/admin/orgs` · `GET /api/admin/orgs` ·
@@ -358,7 +366,7 @@ app/
 docs/           project notes (architecture, API guide, data sources, roadmap)
 examples/       sample requests and portfolio CSVs
 scripts/        demo server and stack checks
-tests/          unit tests (118, all offline — no network required)
+tests/          unit tests (140, all offline — no network required)
 ```
 
 More detail: `docs/FILE_STRUCTURE.md`, `docs/ARCHITECTURE.md`,
@@ -413,3 +421,35 @@ Copy `.env.example` and adjust. The interesting groups:
 3. Rainfall ingestion, connecting observed floods to the storms that caused them.
 4. Richer QGIS project styling.
 5. Hosted deployment of the API and dashboard.
+
+## How this was built
+
+Written with heavy AI assistance. The commit history says so plainly and I would
+rather state it here than have you find it there.
+
+What I want to be judged on is the part the assistance does not do for you.
+Three decisions I made and can defend:
+
+**One scan gate, not one per caller** — `app/pipeline/scan_gate.py`. Four
+separate entry points can start a raster scan (inline API calls, background
+jobs, portfolio batches, the monitoring scheduler) and each is happy to
+allocate hundreds of megabytes. They share a single global semaphore instead of
+each holding its own limit, because per-caller limits multiply and the memory
+ceiling is a property of the process, not of whoever asked. The test runs six
+threads and asserts peak concurrency never goes above two.
+
+**Subtracting permanent water** — `app/pipeline/deep_analysis.py`. Naive NDWI
+differencing calls a river a flood every time its level moves. The deep pipeline
+builds a permanent-water mask from the historical stack and subtracts it, so
+"new water" means water that is not normally there.
+
+**Scoring only what was measured** — `app/pipeline/risk.py`. The live endpoints
+produce two of the model's eight signals, and the scorer used to count the other
+six as zero. That capped those endpoints at 42/100 against a "high" threshold of
+60 — the flagship endpoint of a flood-risk tool could not report a flood, and
+the one test covering the scorer passed a hand-written metric dict that no
+pipeline actually emits, which is why it went unnoticed. It now renormalises
+over the metrics a pipeline really supplied and returns `coverage` so the caller
+knows how much of the model stood behind the number. `tests/test_risk.py` pins
+each pipeline's real metric schema and asserts every one of them can reach
+"severe".

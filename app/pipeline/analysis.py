@@ -160,6 +160,8 @@ def run_asset_risk_analysis(payload: dict[str, Any] | AnalysisRequest) -> dict[s
             "score": risk.score,
             "level": risk.level,
             "main_reasons": risk.main_reasons,
+            "coverage": risk.coverage,
+            "unmeasured": list(risk.unmeasured),
         },
         "decision": _decision_report(risk.level, risk.score, metrics),
         "metrics": metrics,

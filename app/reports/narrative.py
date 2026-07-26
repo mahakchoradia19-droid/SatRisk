@@ -1,10 +1,9 @@
-from __future__ import annotations
-
 """Long-form narrative risk reports.
 
-Turns a completed analysis into a 1,800-3,000 word written report an
-underwriter, credit officer, or facilities director can read end to end —
-prose, not a metrics dump.
+Turns a completed analysis into a written report an underwriter, credit officer,
+or facilities director can read end to end - prose, not a metrics dump. The
+offline composer produces around 900 words; the LLM path is prompted for
+1,800-3,000 and accepted above 600.
 
 Two generators, tried in order:
 
@@ -19,6 +18,8 @@ Two generators, tried in order:
 Every number in the prompt comes from the analysis itself, so the model's job
 is wording, not judgment — the risk calls stay with the pipeline.
 """
+
+from __future__ import annotations
 
 import json
 import urllib.error

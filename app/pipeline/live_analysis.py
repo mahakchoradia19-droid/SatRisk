@@ -90,14 +90,13 @@ def _run_live_sentinel2(payload: dict[str, Any]) -> dict[str, Any]:
         min_area_pixels=minimum_flood_pixels,
     )
 
+    # NDWI gives us water and nothing else. Terrain, built-up and road exposure
+    # need the DEM and land-cover rasters that only the deep pipeline loads, so
+    # leave them out instead of reporting them as zero - calculate_risk_score
+    # scores against whatever is present and reports the coverage it had.
     metrics = {
         "current_water_ratio": mask_ratio(after_water),
         "new_water_ratio": mask_ratio(new_water),
-        "low_elevation_overlap": 0.0,
-        "built_up_overlap": 0.0,
-        "road_exposure": 0.0,
-        "mean_elevation_risk_in_flood": 0.0,
-        "mean_built_up_in_flood": 0.0,
     }
     risk = calculate_risk_score(metrics, payload.get("risk_sensitivity", "balanced"))
     explanation = explain_risk(
@@ -133,6 +132,8 @@ def _run_live_sentinel2(payload: dict[str, Any]) -> dict[str, Any]:
             "score": risk.score,
             "level": risk.level,
             "main_reasons": risk.main_reasons,
+            "coverage": risk.coverage,
+            "unmeasured": list(risk.unmeasured),
         },
         "metrics": metrics,
         "layers": {
@@ -212,14 +213,11 @@ def _run_live_sentinel1(payload: dict[str, Any]) -> dict[str, Any]:
         min_area_pixels=minimum_flood_pixels,
     )
 
+    # Same limitation as the optical path: SAR backscatter separates water from
+    # land, but says nothing about elevation or what is built on the ground.
     metrics = {
         "current_water_ratio": mask_ratio(after_water),
         "new_water_ratio": mask_ratio(new_water),
-        "low_elevation_overlap": 0.0,
-        "built_up_overlap": 0.0,
-        "road_exposure": 0.0,
-        "mean_elevation_risk_in_flood": 0.0,
-        "mean_built_up_in_flood": 0.0,
     }
     risk = calculate_risk_score(metrics, payload.get("risk_sensitivity", "balanced"))
     explanation = explain_risk(
@@ -255,6 +253,8 @@ def _run_live_sentinel1(payload: dict[str, Any]) -> dict[str, Any]:
             "score": risk.score,
             "level": risk.level,
             "main_reasons": risk.main_reasons,
+            "coverage": risk.coverage,
+            "unmeasured": list(risk.unmeasured),
         },
         "metrics": metrics,
         "layers": {

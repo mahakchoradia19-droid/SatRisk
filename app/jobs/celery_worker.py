@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 """Optional Celery backend for the job queue.
 
 When CELERY_BROKER_URL is set and `celery` is installed, the API dispatches
@@ -15,6 +13,8 @@ behavior is identical — only the process boundary changes. Keep worker
 concurrency low (1-2): each deep scan streams satellite scenes and the point of
 the external worker is memory isolation, not parallel raster crunching.
 """
+
+from __future__ import annotations
 
 from typing import Any
 

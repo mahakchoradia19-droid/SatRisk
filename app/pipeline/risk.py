@@ -11,6 +11,11 @@ class RiskScore:
     score: int
     level: RiskLevel
     main_reasons: list[str]
+    # Share of the model's total weight that was actually measured for this run.
+    # The SAR and optical live pipelines only produce the two water metrics, so
+    # they come back around 0.42 and the score is scaled accordingly.
+    coverage: float = 1.0
+    unmeasured: tuple[str, ...] = ()
 
 
 def risk_level(score: int) -> RiskLevel:
@@ -24,7 +29,6 @@ def risk_level(score: int) -> RiskLevel:
 
 
 def calculate_risk_score(metrics: dict[str, float], sensitivity: str = "balanced") -> RiskScore:
-    normalized_metrics = _normalize_for_asset_risk(metrics)
     weights = {
         "careful": {
             "current_water_ratio": 14,
@@ -70,29 +74,62 @@ def calculate_risk_score(metrics: dict[str, float], sensitivity: str = "balanced
             "asset_exposure_ratio": 9,
         }
 
-    raw_score = 0.0
-    for metric_name, weight in weights.items():
-        raw_score += normalized_metrics.get(metric_name, 0.0) * weight
+    # Only score against the metrics this pipeline actually produced. A metric
+    # that is absent means "we could not measure it", which is not the same as
+    # "we measured it and it was zero" - and treating the two the same is what
+    # capped the live endpoints at 42/100, since they supply 2 of the 8 signals
+    # and the other 6 were being counted as clean.
+    measured = {name: weight for name, weight in weights.items() if name in metrics}
+    if not measured:
+        return RiskScore(
+            score=0,
+            level="low",
+            main_reasons=[],
+            coverage=0.0,
+            unmeasured=tuple(weights),
+        )
 
-    score = int(round(raw_score))
+    measured_weight = sum(measured.values())
+    total_weight = sum(weights.values())
+    normalized_metrics = _normalize_for_asset_risk(metrics)
+
+    raw_score = 0.0
+    for metric_name, weight in measured.items():
+        raw_score += normalized_metrics[metric_name] * weight
+
+    # Rescale onto the full 0-100 range so a site that saturates every signal we
+    # *can* see still reads as severe. The caller gets `coverage` to judge how
+    # much of the model stood behind that number.
+    score = int(round(raw_score * total_weight / measured_weight))
+    score = max(0, min(100, score))
+
     reasons = _main_reasons(metrics)
-    return RiskScore(score=score, level=risk_level(score), main_reasons=reasons)
+    return RiskScore(
+        score=score,
+        level=risk_level(score),
+        main_reasons=reasons,
+        coverage=round(measured_weight / total_weight, 3),
+        unmeasured=tuple(name for name in weights if name not in metrics),
+    )
+
+
+_METRIC_CAPS = {
+    "current_water_ratio": 0.25,
+    "new_water_ratio": 0.16,
+    "low_elevation_overlap": 0.08,
+    "built_up_overlap": 0.10,
+    "road_exposure": 0.12,
+    "built_up_expansion_ratio": 0.06,
+    "vegetation_stress_ratio": 0.08,
+    "asset_exposure_ratio": 0.10,
+}
 
 
 def _normalize_for_asset_risk(metrics: dict[str, float]) -> dict[str, float]:
-    caps = {
-        "current_water_ratio": 0.25,
-        "new_water_ratio": 0.16,
-        "low_elevation_overlap": 0.08,
-        "built_up_overlap": 0.10,
-        "road_exposure": 0.12,
-        "built_up_expansion_ratio": 0.06,
-        "vegetation_stress_ratio": 0.08,
-        "asset_exposure_ratio": 0.10,
-    }
     return {
-        metric_name: min(1.0, max(0.0, metrics.get(metric_name, 0.0)) / cap)
-        for metric_name, cap in caps.items()
+        metric_name: min(1.0, max(0.0, metrics[metric_name]) / cap)
+        for metric_name, cap in _METRIC_CAPS.items()
+        if metric_name in metrics
     }
 
 
